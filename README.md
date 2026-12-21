@@ -16,9 +16,13 @@ npm ci --ignore-scripts
 npm test
 ```
 
+## Object responsibilities
+
+A contact binds the verified recipient, and each `SealedMessage` owns its original recipient binding and sealed bytes. Pass a copy to the delivery plugin on every attempt. Reject delivery after the session closes or the pinned contact changes. Keep retry decisions with the caller.
+
 ## Platform plugins
 
-Pass a `MessageDelivery` plugin to `send`. The package seals the message for the established recipient. The host forwards those bytes unchanged, honors cancellation and reports failure. Retry the same sealed bytes under the existing delivery rules. A successful handoff does not prove recipient acceptance. Contact pinning and signature checks stay in the package.
+Call `contact.seal(body)` once, then pass a `MessageDelivery` plugin to `sealed.deliver(delivery)`. The package seals the message for the established recipient. The host forwards those bytes unchanged, honors cancellation and reports failure. Retry the same sealed bytes under the existing delivery rules. A successful handoff does not prove recipient acceptance. Contact pinning and signature checks stay in the package.
 
 ## Data compatibility
 

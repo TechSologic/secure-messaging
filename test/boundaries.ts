@@ -8,5 +8,10 @@ contactMessages(session);
 // @ts-expect-error The envelope must be encoded bytes.
 contact.open('text');
 
+declare const sealed: import('@techsologic/secure-messaging').SealedMessage;
 // @ts-expect-error Delivery receives bytes, never a decoded string.
-contact.send(new Uint8Array(), { deliver: async (_address: string, _text: string) => {} });
+sealed.deliver({ deliver: async (_address: string, _text: string) => {} });
+// @ts-expect-error The recipient cannot be replaced at delivery time.
+sealed.deliver('another-contact');
+// @ts-expect-error No public reference to the retained ciphertext buffer.
+sealed.bytes.fill(0);

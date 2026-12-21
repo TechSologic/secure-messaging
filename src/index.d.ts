@@ -6,10 +6,14 @@ export interface MessageDelivery {
   deliver(contactAddress: string, envelope: Uint8Array, signal: AbortSignal): Promise<void>;
 }
 
+/** Owns a private copy of the sealed envelope and the original recipient binding. */
+export interface SealedMessage {
+  /** Recheck the session and pinned route. Each attempt forwards a fresh copy of identical bytes. */
+  deliver(delivery: MessageDelivery, signal?: AbortSignal): Promise<void>;
+}
+
 export interface ContactMessages {
-  /** Seal for this contact, then hand only the sealed envelope to the platform. */
-  send(body: Uint8Array, delivery: MessageDelivery, signal?: AbortSignal): Promise<void>;
-  seal(body: Uint8Array, signal?: AbortSignal): Promise<Uint8Array>;
+  seal(body: Uint8Array, signal?: AbortSignal): Promise<SealedMessage>;
   /** Return plaintext only after checking the pinned sender and intended recipient. */
   open(envelope: Uint8Array, signal?: AbortSignal): Promise<Uint8Array>;
 }

@@ -8,6 +8,6 @@ export async function prepareMessage(session: SafeSession, address: string, text
 }
 
 export async function sendMessage(session: SafeSession, address: string, delivery: MessageDelivery, text: string) {
-  const contact = await contactMessages(session, address);
-  return contact.send(new TextEncoder().encode(text), delivery);
+  const sealed = await prepareMessage(session, address, text);
+  await sealed.deliver(delivery);
 }
