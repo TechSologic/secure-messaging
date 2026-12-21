@@ -1,4 +1,4 @@
-import type { SafeSession } from '@techsologic/consent-key-management/client';
+import type { ConsentSession } from '@techsologic/consent-key-management/client';
 
 /** The federation layer supplies routing and transport for an established contact. */
 export interface MessageDelivery {
@@ -17,4 +17,4 @@ export interface ContactMessages {
   /** Return plaintext only after checking the pinned sender and intended recipient. */
   open(envelope: Uint8Array, signal?: AbortSignal): Promise<Uint8Array>;
 }
-export declare function contactMessages(session: SafeSession, contactAddress: string): Promise<ContactMessages>;
+export declare function contactMessages(session: ConsentSession, contactAddress: string): Promise<ContactMessages>;

@@ -4,7 +4,7 @@
 
 Seal a message for an established contact and verify the pinned sender and recipient before releasing plaintext. The federation library handles transport and discovery. Keep contact authorization and signing decisions here.
 
-See the [public declarations](src/index.d.ts). The application supplies a live Safe session from @techsologic/consent-key-management. The standalone checks use a [test-only session declaration](test/session.d.ts) excluded from the package exports.
+See the [public declarations](src/index.d.ts). The application supplies a live consent session from @techsologic/consent-key-management. The standalone checks use a [test-only session declaration](test/session.d.ts) excluded from the package exports.
 
 ## Try the interface
 

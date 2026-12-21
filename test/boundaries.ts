@@ -1,7 +1,7 @@
-import type { SafeSession } from '@techsologic/consent-key-management/client';
+import type { ConsentSession } from '@techsologic/consent-key-management/client';
 import { contactMessages } from '@techsologic/secure-messaging';
 
-declare const session: SafeSession;
+declare const session: ConsentSession;
 declare const contact: Awaited<ReturnType<typeof contactMessages>>;
 // @ts-expect-error An established contact address is required.
 contactMessages(session);
