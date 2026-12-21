@@ -16,6 +16,10 @@ npm ci --ignore-scripts
 npm test
 ```
 
+## Platform plugins
+
+Pass a `MessageDelivery` plugin to `send`. The package seals the message for the established recipient. The host forwards those bytes unchanged, honors cancellation and reports failure. Retry the same sealed bytes under the existing delivery rules. A successful handoff does not prove recipient acceptance. Contact pinning and signature checks stay in the package.
+
 ## Data compatibility
 
 Five-element wrapper, sealed header, signed field selection, sender identity and attachment descriptors. Preserve complete wrapper bytes for idempotency.
