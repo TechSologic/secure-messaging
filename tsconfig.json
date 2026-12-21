@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "noEmit": true,
+    "exactOptionalPropertyTypes": true,
+    "target": "ES2022",
+    "module": "NodeNext",
+    "types": [],
+    "lib": [
+      "ES2022",
+      "DOM"
+    ],
+    "paths": {
+      "@techsologic/consent-key-management/client": [
+        "./test/session.d.ts"
+      ]
+    }
+  },
+  "include": [
+    "src/**/*.ts",
+    "test/**/*.ts"
+  ]
+}
