@@ -1,29 +1,47 @@
 {
   "name": "@techsologic/secure-messaging",
-  "version": "0.0.0-design.0",
+  "description": "Recipient-bound encrypted messages, signed commands, reports and streamed attachments",
+  "version": "0.1.0-alpha.0",
   "private": true,
   "type": "module",
   "license": "AGPL-3.0-only",
+  "engines": {
+    "node": ">=22.12"
+  },
   "exports": {
     ".": {
-      "types": "./src/index.d.ts"
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./platform": {
+      "types": "./dist/platform.d.ts",
+      "default": "./dist/platform.js"
+    },
+    "./reports": {
+      "types": "./dist/reports.d.ts",
+      "default": "./dist/reports.js"
     }
   },
   "files": [
-    "src"
+    "dist",
+    "src",
+    "FORMAT.md",
+    "ARCHITECTURE.md",
+    "test/examples.ts"
   ],
   "scripts": {
-    "test": "tsc -p tsconfig.json"
+    "build": "tsc -p tsconfig.json",
+    "prepack": "npm run build",
+    "test": "npm run build && tsc -p test/tsconfig.json && node --test test/*.test.mjs",
+    "test:hosts": "npm run build && node interop/run.mjs && node --test interop/browser.mjs",
+    "test:historical": "npm run build && node interop/historical.mjs"
+  },
+  "dependencies": {
+    "@noble/post-quantum": "0.8.0",
+    "@techsologic/data-crypto": "0.1.0-beta.3",
+    "buffer": "6.0.3"
   },
   "devDependencies": {
     "typescript": "5.9.3"
-  },
-  "peerDependencies": {
-    "@techsologic/consent-key-management": "0.0.0-design.0"
-  },
-  "peerDependenciesMeta": {
-    "@techsologic/consent-key-management": {
-      "optional": true
-    }
   }
 }

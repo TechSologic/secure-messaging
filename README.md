@@ -1,38 +1,72 @@
 # Secure Messaging
 
-`@techsologic/secure-messaging` is a private, type-only design draft. No runtime implementation or published release is provided.
+`@techsologic/secure-messaging` seals messages for a key-bound address, verifies signed senders and reads encrypted attachments. It supports browser and Node.js hosts. Applications supply storage, account lifetime, directory lookups and delivery.
 
-Seal a message for an established contact and verify the pinned sender and recipient before releasing plaintext. The federation library handles transport and discovery. Keep contact authorization and signing decisions here.
+| Import | Purpose |
+| --- | --- |
+| `@techsologic/secure-messaging` | Recipients, signed mailboxes, anonymous sends and portable message files |
+| `@techsologic/secure-messaging/platform` | Key storage contracts, address handling, greetings, worker transfers and attachment formats |
+| `@techsologic/secure-messaging/reports` | Service reports with a separately verifiable signing fingerprint |
 
-See the [public declarations](src/index.d.ts). The application supplies a live consent session from @techsologic/consent-key-management. The standalone checks use a [test-only session declaration](test/session.d.ts) excluded from the package exports.
+## Send a message
 
-## Try the interface
+```ts
+import { bindRecipient, createMailbox, sealAnonymous } from '@techsologic/secure-messaging'
 
-Read the [examples](test/examples.ts) and [compile-time boundary checks](test/boundaries.ts).
-Use the pinned TypeScript development dependency to check this repository independently.
+const mail = createMailbox({ keys, directory, closed: session.closed })
+
+async function send(address, publicKey, from, delivery) {
+  const recipient = await bindRecipient(address, publicKey)
+  if (!recipient.ok) return recipient
+
+  const prepared = await mail.seal({
+    from, to: recipient.value,
+    subject: 'Documents', body: 'Your copies are ready.'
+  })
+  if (!prepared.ok) return prepared
+
+  try {
+    return await prepared.value.deliver(delivery)
+  } finally {
+    prepared.value.close()
+  }
+}
+```
+
+For anonymous messages use `sealAnonymous({ to, subject, body, attachments })` with a bound recipient. The sender needs no mailbox. Both methods return the same prepared-message interface. The example makes one delivery attempt. Retain the prepared object and the same adapter until the final attempt when implementing retries.
+
+See the [typed examples](test/examples.ts), [mailbox contracts](src/types.ts) and [platform contracts](src/platform-types.ts).
+
+## Receive a message
+
+`mail.open({ recipientHash, sealedHeader, descriptors })` returns a result. The recipient selector belongs to the local inbox. Each descriptor is the original serialized archive string, in attachment order.
+
+| Result | Application action |
+| --- | --- |
+| `verified` | Display the authenticated sender. Use `mail.reply(item, draft)` with this exact object and a matching owned address. |
+| `unsigned` | Display ordinary content without assigning a contact identity. A report fingerprint identifies a signing key only. |
+| `verification-unavailable` on a readable item | Keep the sender claim separate from trusted identity. |
+| `command` | Validate the command payload and authorize its sender against the expected contact, participant or authority before execution. |
+| `ok: false` with `verification-unavailable` | Leave the command pending for verification. |
+| Other failures | Handle the typed reason. No message content is returned. |
+
+A verified signature establishes who signed the header. Application policy determines permissions, freshness, trust and duplicate handling. A transport acknowledgement describes the handoff. The host decides whether to keep an outbox copy and when to mark an item received.
+
+## Files and workers
+
+An upload callback receives one `OutgoingFile` at a time. Use its index to select the original file. Call `encryptNext` for sequential plaintext parts, including one empty part for an empty file. Retry storage with the ciphertext already returned. Call `multipartInfo` for upload initialization or `archiveInfo` for the worker descriptor. A worker uses `attachWorker` instead of the inline writer.
+
+An incoming file exposes `decryptPart`. The platform adapter can also supply an authorized worker with the decryption key. `reopenAttachment` accepts a stored binding with an optional encrypted sample for selecting among several candidate keys. Combined message files use `mail.sealFile` and `mail.openFile`. Whole-file ciphertexts stored separately can be reframed using `combineFile` and `detachFile`.
+
+## Build and test
+
+Use Node.js 22.12 or newer with Web Crypto.
 
 ```sh
 npm ci --ignore-scripts
 npm test
 ```
 
-## Object responsibilities
+The standalone suite compiles the public examples and invalid-call checks, opens fixed synthetic ciphertexts and exercises the runtime interfaces. It needs no running services or application checkout.
 
-A contact binds the verified recipient, and each `SealedMessage` owns its original recipient binding and sealed bytes. Pass a copy to the delivery plugin on every attempt. Reject delivery after the session closes or the pinned contact changes. Keep retry decisions with the caller.
-
-## Platform plugins
-
-Call `contact.seal(body)` once, then pass a `MessageDelivery` plugin to `sealed.deliver(delivery)`. The package seals the message for the established recipient. The host forwards those bytes unchanged, honors cancellation and reports failure. Retry the same sealed bytes under the existing delivery rules. A successful handoff does not prove recipient acceptance. Contact pinning and signature checks stay in the package.
-
-## Data compatibility
-
-Five-element wrapper, sealed header, signed field selection, sender identity and attachment descriptors. Preserve complete wrapper bytes for idempotency.
-
-Preserve existing encodings and reader rejection rules. Do not rewrite data on read. Before adopting an implementation, read historical samples with the new reader, read new outputs with supported old readers and test edit, reopen and rollback across versions. Compare recovered content and envelope rules for randomized ciphertext. Type checks alone cannot establish data compatibility.
-
-## Origin
-
-Extracted from the UnoLock managed client design at commit
-`1726ffca037ec6f53696efd2a616294a36e98184` in `design/security-packages`.
-That repository retains the managed integration tests and fixed synthetic samples.
-The declarations in this repository are the working design for this component.
+[Architecture and review guide](ARCHITECTURE.md) · [Wire format](FORMAT.md) · Integration instructions in `interop/README.md` in the source repository
