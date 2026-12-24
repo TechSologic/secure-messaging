@@ -92,6 +92,8 @@ test('portable attachment tags and lengths are checked, including nonzero view o
   const split = value(detachFile(packet, [file.size]))
   assert.deepEqual(value(combineFile(split.header, split.attachments)), packet)
   assert.equal(detachFile(packet, [file.size - 1]).ok, false)
+  assert.deepEqual(detachFile(packet, Array(513).fill(0)), bad('limit-exceeded'))
+  assert.deepEqual(combineFile(split.header, Array(513).fill(split.attachments[0])), bad('limit-exceeded'))
   const view = new Uint8Array(packet.length + 7)
   view.set(packet, 5)
   const message = value(await inbox.openFile(view.subarray(5, 5 + packet.length)))

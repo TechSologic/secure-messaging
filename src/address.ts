@@ -5,17 +5,21 @@ import { check, random, run, url } from './internal.js'
 import type { Destination, Recipient, Task } from './types.js'
 import type { LocalKeys } from './platform-types.js'
 
-const stored = /^[A-Za-z0-9_-]{21}$/
-const v2 = /^ul2_([A-Za-z0-9_-]{32,64})\.([A-Za-z0-9_-]{22,64})$/
 const v3 = /^ul3_([A-Za-z0-9_-]{32,64})\.([A-Za-z0-9_-]{22,64})\.([A-Za-z0-9_-]{22,64})$/
 export const isActiveAddress = (s: string) => typeof s === 'string' && v3.test(s)
-export const isStoredAddress = (s: string) =>
-  typeof s === 'string' && (stored.test(s) || v2.test(s) || v3.test(s))
+
+function parseAddress(s: string) {
+  const parts = typeof s === 'string' && v3.exec(s)
+  check(parts, 'invalid-address')
+  return parts
+}
+
+function routingHash(secret: string) {
+  return contentDigest('unolock-receive-address-v2-secret\0' + secret, 'hex')
+}
 
 export function hashAddress(s: string) {
-  check(isStoredAddress(s), 'invalid-address')
-  const parts = v3.exec(s) ?? v2.exec(s)
-  return contentDigest(parts ? 'unolock-receive-address-v2-secret\0' + parts[1] : s, 'hex')
+  return routingHash(parseAddress(s)[1]!)
 }
 export async function selector(addressOrHash: string) {
   return typeof addressOrHash === 'string' && /^[0-9a-f]{64}$/i.test(addressOrHash) ? addressOrHash.toLowerCase() : hashAddress(addressOrHash)
@@ -34,9 +38,8 @@ export async function validationFingerprint(key: Uint8Array) {
   return (await contentDigest('unolock-receive-address-v3-validation-key\0' + url(key), 'base64url')).slice(0, 32)
 }
 export async function commitments(address: string) {
-  check(isActiveAddress(address), 'invalid-address')
-  const parts = v3.exec(address)!
-  return Object.freeze({ addressHash: await hashAddress(address),
+  const parts = parseAddress(address)
+  return Object.freeze({ addressHash: await routingHash(parts[1]!),
     publicKeyFingerprint: parts[2]!, validationFingerprint: parts[3]! })
 }
 

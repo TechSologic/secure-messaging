@@ -5,23 +5,19 @@ import { ml_kem1024 } from '@noble/post-quantum/ml-kem.js'
 import { createMailbox } from '@techsologic/secure-messaging'
 import { reopenAttachment } from '@techsologic/secure-messaging/platform'
 import { decryptAttachmentPart } from '@techsologic/data-crypto/attachments'
-import { bad, note, ok, plainFixture, raw, value } from './support.mjs'
+import { bad, descriptor, note, ok, plainFixture, raw, value } from './support.mjs'
 
-function fixture(name) {
-  return JSON.parse(readFileSync(new URL('./fixtures/' + name + '.json', import.meta.url), 'utf8'))
-}
+const data = JSON.parse(readFileSync(new URL('./fixtures/messages.json', import.meta.url), 'utf8'))
 const keys = ml_kem1024.keygen(new Uint8Array(64).fill(7))
-function receiver(attachmentReads = 'counter', multiple = false) {
-  return createMailbox({ closed: new AbortController().signal, attachmentReads,
+function receiver() {
+  return createMailbox({ closed: new AbortController().signal,
     keys: { async decryptionKeys() {
-      const matching = { privateKey: keys.secretKey.slice() }
-      return ok(multiple ? [{ privateKey: ml_kem1024.keygen().secretKey }, matching] : [matching])
+      return ok([{ privateKey: ml_kem1024.keygen().secretKey }, { privateKey: keys.secretKey.slice() }])
     } }, directory: { verificationKeys: assert.fail } })
 }
 
 test('fixed signed inbox, portable message and two-part anonymous upload', async () => {
-  const data = fixture('messages')
-  const mailbox = receiver('counter', true)
+  const mailbox = receiver()
   const item = value(await mailbox.open(data.signedInput))
   assert.equal(item.kind, 'verified')
   assert.equal(item.sender, data.sender)
@@ -38,37 +34,29 @@ test('fixed signed inbox, portable message and two-part anonymous upload', async
   assert.deepEqual(Uint8Array.from(result), plainFixture)
 })
 
-test('stored untyped record and unversioned archive, including v1 and v2 single-IV read policies', async () => {
-  const { input, ciphertext } = fixture('single')
-  const single = receiver('allow-single-iv')
-  const strict = receiver()
-  const data = raw(ciphertext)
-  for (const version of [undefined, 1, 2]) {
-    const metadata = JSON.parse(input.descriptors[0])
-    metadata.arr.v = version
-    if (version === 2) metadata.arr.addr = input.recipientHash
-    const message = { ...input, descriptors: [JSON.stringify(metadata)] }
-    const opened = value(await single.open(message))
-    assert.equal(opened.content.kind, 'message')
-    assert.equal(opened.body, note.body)
-    assert.deepEqual(value(await opened.attachments[0].decryptPart(0, data)), plainFixture)
-    const result = await strict.open(message)
-    if (version === 2) assert.deepEqual(await value(result).attachments[0].decryptPart(0, data), bad('attachment-error'))
-    else assert.deepEqual(result, bad('attachment-error'))
+const binding = JSON.parse(data.input.descriptors[0]).arr
+const unavailable = { acceptsKeyHandle: true, transfer: assert.fail }
+
+test('inbox and saved attachments require a version 2 binding with an inbox hash', async () => {
+  const mailbox = receiver()
+  for (const fields of [{ v: undefined }, { v: 1 }, { v: 3 }, { addr: undefined }, { addr: '' }]) {
+    const info = { ...binding, ...fields }
+    const input = { ...data.input, descriptors: [descriptor(info)] }
+    assert.deepEqual(await mailbox.open(input), bad('attachment-error'))
+    assert.deepEqual(await reopenAttachment(mailbox, info, unavailable), bad('attachment-error'))
   }
 })
 
 test('saved attachment selects a key by authenticating the sample before worker handoff', async () => {
-  const { input, ciphertext } = fixture('single')
-  const mailbox = receiver('allow-single-iv', true)
-  const binding = JSON.parse(input.descriptors[0]).arr
-  const sample = { index: 0, bytes: raw(ciphertext) }
-  const unavailable = { acceptsKeyHandle: true, transfer: assert.fail }
+  const mailbox = receiver()
+  const sample = { index: 1, bytes: raw(data.ciphertext[1]) }
   assert.deepEqual(await reopenAttachment(mailbox, binding, unavailable), bad('key-unavailable'))
   const bridge = { acceptsKeyHandle: true, async transfer(info, usage, key) {
     assert.equal(usage, 'decrypt')
     assert.equal(key.extractable, false)
-    assert.deepEqual(value(await decryptAttachmentPart(key, info, 0, sample.bytes, 'allow-single-iv')), plainFixture)
+    assert.deepEqual(info, binding)
+    const opened = value(await decryptAttachmentPart(key, info, sample.index, sample.bytes))
+    assert.deepEqual(opened, plainFixture.slice(3))
     return ok()
   } }
   value(await reopenAttachment(mailbox, { ...binding, sample }, bridge))

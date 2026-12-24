@@ -13,7 +13,7 @@ export interface FileHeader extends FileInfo {
 export interface Header {
   subject: string
   message: string
-  msgType?: 'RECORD' | 'CHECKBOX' | 'SPACE_TRANSFER' | 'C2' | 'SPACE_SHARE'
+  msgType: 'RECORD' | 'CHECKBOX' | 'SPACE_TRANSFER' | 'C2' | 'SPACE_SHARE'
   sender?: string
   timestamp: number
   replyProof?: string
@@ -41,6 +41,10 @@ function u32(n: number) {
   return bytes
 }
 
+const attachmentLimit = 512
+const headerLimit = 112 * 1024
+const ciphertextLimit = headerLimit + 16
+
 export function checkText(subject: string, body: string) {
   check(typeof subject === 'string' && typeof body === 'string')
   check(utf8(subject).length <= 4096 && utf8(body).length <= 65536, 'limit-exceeded')
@@ -48,31 +52,37 @@ export function checkText(subject: string, body: string) {
 
 export function checkMetadata(files: readonly FileInfo[]) {
   check(Array.isArray(files))
-  check(files.length <= 512, 'limit-exceeded')
+  check(files.length <= attachmentLimit, 'limit-exceeded')
   for (const f of files) {
-    check(typeof f.name === 'string' && typeof f.type === 'string' && validSize(f.size))
+    check(f && typeof f.name === 'string' && typeof f.type === 'string' && validSize(f.size))
     check(utf8(f.name).length <= 1024 && utf8(f.type).length <= 256, 'limit-exceeded')
   }
 }
 
-export async function frame(header: Header, key: CryptoKey, composite: Uint8Array, inline?: Uint8Array[]) {
+function checkHeader(header: Header) {
+  check(header && validSize(header.timestamp) && header.timestamp <= 8640000000000000)
+  const { msgType, cmd } = header
+  if (msgType === 'C2' || msgType === 'SPACE_SHARE') check(typeof cmd === 'string')
+  else check(cmd === undefined && (msgType === 'RECORD' || msgType === 'CHECKBOX' || msgType === 'SPACE_TRANSFER'))
   checkText(header.subject, header.message)
   checkMetadata(header.attachments)
   check(utf8(JSON.stringify(header.attachments)).length <= 48 * 1024, 'limit-exceeded')
+}
+
+export async function frame(header: Header, key: CryptoKey, composite: Uint8Array, inline?: Uint8Array[]) {
+  checkHeader(header)
   const iv = random(12)
   const bytes = utf8(JSON.stringify(header))
   try {
-    check(bytes.length <= 112 * 1024, 'limit-exceeded')
+    check(bytes.length <= headerLimit, 'limit-exceeded')
     const ciphertext = await encrypt(key, iv, bytes)
     const prefix = inline ? [u32(inline.reduce((n, f) => n + f.length, 0)), ...inline] : [Uint8Array.of(12)]
     return concat(...prefix, iv, u32(ciphertext.length), ciphertext, composite)
   } finally { bytes.fill(0) }
 }
 
-// Deployed readers accept stored headers larger than today's writer limits.
-const readLimit = 10 * 1024 * 1024
 export function inboxFrame(encoded: string) {
-  check(typeof encoded === 'string' && encoded.length <= Math.ceil((17 + readLimit + compositeSize) / 3) * 4)
+  check(typeof encoded === 'string' && encoded.length <= Math.ceil((17 + ciphertextLimit + compositeSize) / 3) * 4)
   return parseFrame(decode(encoded), false)
 }
 export function parseFrame(bytes: Uint8Array, portable: boolean) {
@@ -82,7 +92,7 @@ export function parseFrame(bytes: Uint8Array, portable: boolean) {
   const offset = portable ? 4 + view.getUint32(0, true) : 1
   check(offset + 16 <= bytes.length)
   const length = view.getUint32(offset + 12, true)
-  check(length >= 16 && length <= readLimit && offset + 16 + length + compositeSize === bytes.length)
+  check(length >= 16 && length <= ciphertextLimit && offset + 16 + length + compositeSize === bytes.length)
   return {
     payload: bytes.subarray(4, portable ? offset : 4),
     iv: bytes.subarray(offset, offset + 12),
@@ -93,11 +103,8 @@ export function parseFrame(bytes: Uint8Array, portable: boolean) {
 
 function readHeader(bytes: Uint8Array): Header {
   const h: Header = JSON.parse(text(bytes))
-  check(h && Array.isArray(h.attachments))
-  for (const f of h.attachments) {
-    check(f && typeof f.name === 'string' && typeof f.type === 'string' && validSize(f.size)
-      && validSize(f.encryptedLen) && decode(f.iv).length === 12)
-  }
+  checkHeader(h)
+  for (const f of h.attachments) check(validSize(f.encryptedLen) && decode(f.iv).length === 12)
   // Preserve property order and every signed field until verification is complete.
   return h
 }
@@ -121,10 +128,12 @@ export async function openFrame(options: MailboxOptions, input: ReturnType<typeo
 /** Convert whole-file framing without opening or serializing the signed header. */
 export function combine(header: Uint8Array, files: readonly Uint8Array[]) {
   parseFrame(header, false)
-  check(files.length <= 65535 && files.every(f => f.length >= 16))
+  check(files.length <= attachmentLimit, 'limit-exceeded')
+  check(files.every(f => f.length >= 16))
   return concat(u32(files.reduce((n, file) => n + file.length, 0)), ...files, header.subarray(1))
 }
 export function separate(bytes: Uint8Array, sizes: readonly number[]) {
+  check(sizes.length <= attachmentLimit, 'limit-exceeded')
   const { payload } = parseFrame(bytes, true)
   let offset = 0
   const attachments = sizes.map(size => {

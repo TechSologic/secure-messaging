@@ -36,7 +36,6 @@ const destination = (bob, sealed, descriptors = []) =>
   ({ recipientHash: bob.hash, sealedHeader: b64(sealed.header), descriptors })
 const arr = (seal, meta, bob) => ({ key: seal.keyData.b64CompositeCipherText,
   iv: Buffer.from(meta.iv, 'base64url').toString('base64'), addr: bob.hash, v: 2 })
-const config = DEPLOYMENT === 'managed' ? 'allow-single-iv' : 'counter'
 function verifier(alice) {
   return {
     eyesEncrySvc: safe,
@@ -54,9 +53,7 @@ host('address generation and readable greetings in both directions', async () =>
   const keys = await safe.generateKeys()
   const recipient = await address.createReceiveAddressV3(keys.publicKey, keys.validationKey)
   assert.equal(value(await bindRecipient(recipient.address, raw(keys.publicKey))).addressHash, recipient.addressHash)
-  for (const old of ['A'.repeat(21), (await address.createReceiveAddressV2(keys.publicKey)).address]) {
-    assert.equal(value(await addressHash(old)), await address.receiveAddressHash(old))
-  }
+  assert.equal(value(await addressHash(recipient.address)), recipient.addressHash)
   const greeting = value(await sealGreeting(alice.address, note.subject))
   assert.equal(await greetings.readDropGreeting(alice.address, greeting), note.subject)
   assert.equal(value(await openGreeting(alice.address, await greetings.encryptDropGreeting(alice.address, note.subject))), note.subject)
@@ -180,14 +177,11 @@ host('key lookup, invalid binding, unavailable verification and unsigned command
   const offline = createMailbox(options(bob, alice, { directory: { verificationKeys: async () => bad('unavailable') } }))
   const send = async (extra, key = alice.signingKey) => destination(bob, await safe.sealSeparate(
     { ...base(), sender: alice.address, ...extra }, [], bob.hash, bob.publicKey, key, 0))
-  const old = await send({})
-  assert.equal(value(await inbox.open(old)).kind, 'verified')
-  assert.equal(value(await offline.open(old)).kind, 'verification-unavailable')
+  const lookup = await send({})
+  assert.equal(value(await inbox.open(lookup)).kind, 'verified')
+  assert.equal(value(await offline.open(lookup)).kind, 'verification-unavailable')
   assert.deepEqual(await inbox.open(await send({ senderValidationKey: b64(bob.validationKey) })), bad('invalid-signature'))
   assert.deepEqual(await inbox.open(await send({}, bob.signingKey)), bad('invalid-signature'))
-  const legacy = await address.createReceiveAddressV2(b64(alice.publicKey))
-  const stored = await send({ sender: legacy.address })
-  assert.equal(value(await inbox.open(stored)).kind, 'verification-unavailable')
   const unsigned = await drop.sealHeaderForArchives({ ...base(), msgType: 'C2', cmd: '{}' }, [], bob.publicKey)
   assert.deepEqual(await inbox.open(destination(bob, unsigned)), bad('unverified-command'))
 })
@@ -254,7 +248,7 @@ host('transfer fields and approved reply-only sender metadata', async () => {
 for (const handles of [true, false]) {
   host('worker encryption and reopened saved archive via ' + (handles ? 'key handles' : 'JSON keys'), async t => {
     const { alice, bob, route } = await pair()
-    const policy = { workerKeyTransport: handles ? 'handle' : 'jwk', attachmentReads: config }
+    const policy = { workerKeyTransport: handles ? 'handle' : 'jwk' }
     const sender = createMailbox(options(alice, bob, policy))
     const inbox = createMailbox(options(bob, alice, policy))
     const keys = {}
@@ -356,16 +350,34 @@ host('federation envelope preserves exact publish retry bytes, descriptors and d
   msg.close()
 })
 
-host('oversized stored header remains readable and outbound limits stay enforced', async () => {
+host('inbox and portable frames require typed headers and matching command fields', async () => {
+  const { alice, bob, inbox } = await pair()
+  const cmd = JSON.stringify({ id: 1, type: 'ACTION', response: false })
+  for (const extra of [{ msgType: undefined }, { msgType: 'OTHER' }, { msgType: 'C2' }, { cmd },
+    { timestamp: undefined }, { subject: undefined }, { message: undefined }]) {
+    const header = { ...base(), sender: alice.address, senderValidationKey: b64(alice.validationKey), ...extra }
+    const sealed = await safe.sealSeparate(header, [], bob.hash, bob.publicKey, alice.signingKey, 0)
+    assert.deepEqual(await inbox.open(destination(bob, sealed)), bad('invalid-message'))
+    const file = value(combineFile(new Uint8Array(sealed.header), []))
+    assert.deepEqual(await inbox.openFile(file), bad('invalid-message'))
+  }
+})
+
+host('read and write limits match for text and encrypted headers', async () => {
   const { bob, inbox, route, sender } = await pair()
-  const { aesKey, compositeCipherText } = await safe.getEncryptionKeys(bob.publicKey, true)
-  const iv = safe.generateIV()
-  const header = { ...base(), message: 'z'.repeat(96 * 1024) }
-  const ciphertext = await safe.encrypt(new TextEncoder().encode(JSON.stringify(header)), aesKey, iv)
-  const packet = safe.encodeHeaderOutput(ciphertext, iv, compositeCipherText)
-  assert.equal((await safe.unsealSeparate(packet, bob.decryptionKey)).header.message, header.message)
-  assert.equal(value(await inbox.open(destination(bob, { header: packet }))).body, header.message)
-  assert.deepEqual(await sender.seal({ ...route, ...note, body: header.message }), bad('limit-exceeded'))
+  const message = 'z'.repeat(64 * 1024)
+  const full = await publish(sender.seal({ ...route, ...note, body: message }))
+  assert.equal(value(await inbox.open(delivered(full))).body, message)
+  assert.deepEqual(await sender.seal({ ...route, ...note, body: message + 'z' }), bad('limit-exceeded'))
+  for (const extra of [{ message: message + 'z' }, { extension: 'z'.repeat(112 * 1024) }]) {
+    const { aesKey, compositeCipherText } = await safe.getEncryptionKeys(bob.publicKey, true)
+    const iv = safe.generateIV()
+    const header = new TextEncoder().encode(JSON.stringify({ ...base(), ...extra }))
+    const ciphertext = await safe.encrypt(header, aesKey, iv)
+    const packet = safe.encodeHeaderOutput(ciphertext, iv, compositeCipherText)
+    const result = await inbox.open(destination(bob, { header: packet }))
+    assert.deepEqual(result, bad(extra.message ? 'limit-exceeded' : 'invalid-message'))
+  }
 })
 
 // The managed service bundles TypeScript and its ESM-only protocol dependency together.

@@ -33,8 +33,7 @@
     "build": "tsc -p tsconfig.json",
     "prepack": "npm run build",
     "test": "npm run build && tsc -p test/tsconfig.json && node --test test/*.test.mjs",
-    "test:hosts": "npm run build && node interop/run.mjs && node --test interop/browser.mjs",
-    "test:historical": "npm run build && node interop/historical.mjs"
+    "test:hosts": "npm run build && node interop/run.mjs && node --test interop/browser.mjs"
   },
   "dependencies": {
     "@noble/post-quantum": "0.8.0",

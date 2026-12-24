@@ -3,6 +3,15 @@ import {
   sealAnonymous, type Command, type Incoming, type Mailbox, type OutgoingFile,
   type PreparedMessage, type Recipient, type VerifiedCommand, type VerifiedMessage
 } from '@techsologic/secure-messaging'
+import type { ArchiveBinding } from '@techsologic/secure-messaging/platform'
+
+declare function store(info: ArchiveBinding): void
+// @ts-expect-error A saved attachment needs its destination hash.
+store({ key: 'key', iv: 'iv', v: 2 })
+// @ts-expect-error The binding requires an explicit version.
+store({ key: 'key', iv: 'iv', addr: 'hash' })
+// @ts-expect-error Only counter-based version 2 attachments are supported.
+store({ key: 'key', iv: 'iv', addr: 'hash', v: 1 })
 
 declare const mail: Mailbox
 declare const to: Recipient, incoming: Incoming, prepared: PreparedMessage

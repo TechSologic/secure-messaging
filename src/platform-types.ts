@@ -3,8 +3,6 @@ import type { Destination, Task } from './types.js'
 export interface MailboxOptions {
   /** End all outstanding work on account change, expiry or session closure. */
   readonly closed: AbortSignal
-  /** Explicit per-deployment read policy. All writers use counter mode. */
-  readonly attachmentReads?: 'counter' | 'allow-single-iv'
   /** Opt in only for a trusted worker that needs JSON key transport. */
   readonly workerKeyTransport?: 'handle' | 'jwk'
   readonly keys: KeyStore
@@ -43,11 +41,11 @@ export interface AttachmentGrant { readonly [grant]: true }
 export interface ArchiveBinding {
   readonly key: string
   readonly iv: string
-  readonly addr?: string
-  readonly v?: number
+  readonly addr: string
+  readonly v: 2
 }
 export interface SavedAttachment extends ArchiveBinding {
-  /** Authenticated part for selecting one key when several historical candidates exist. */
+  /** Authenticated part for selecting one key when several candidates exist. */
   readonly sample?: { readonly index: number, readonly bytes: Uint8Array }
 }
 export interface WorkerBridge {

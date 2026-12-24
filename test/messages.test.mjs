@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { bindRecipient, createMailbox, sealAnonymous } from '@techsologic/secure-messaging'
-import { isActiveAddress, isStoredAddress, openGreeting, sealGreeting } from '@techsologic/secure-messaging/platform'
+import { addressHash, isActiveAddress, openGreeting, sealGreeting } from '@techsologic/secure-messaging/platform'
 import { bad, delivered, identity, note, ok, options, pair, publish, raw, b64, value } from './support.mjs'
 
 test('recipient and sender key bindings and address syntax', async () => {
   const { alice, bob, sender, route } = await pair()
   assert(isActiveAddress(alice.address))
   for (const address of ['A'.repeat(21), 'ul2_' + 'B'.repeat(43) + '.' + 'C'.repeat(32)]) {
-    assert(isStoredAddress(address))
+    assert.deepEqual(await addressHash(address), bad('invalid-address'))
     assert(!isActiveAddress(address))
     assert.deepEqual(await bindRecipient(address, bob.publicKey), bad('invalid-address'))
   }

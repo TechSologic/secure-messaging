@@ -1,6 +1,6 @@
 import { hashAddress, isActiveAddress, resolve, selector } from './address.js'
 import { reader } from './attachments.js'
-import { binding, readDescriptor } from './descriptors.js'
+import { binding, checkDescriptor } from './descriptors.js'
 import { decrypt } from './crypto.js'
 import { check, decode, fail, run, url } from './internal.js'
 import { reportFingerprint } from './report-proof.js'
@@ -12,14 +12,12 @@ import type { Incoming, Opened, OpenedFile, VerifiedCommand, VerifiedMessage } f
 
 export type Replies = WeakMap<VerifiedMessage, { from: string, to: string }>
 
-function fields(header: Header) {
-  const { timestamp, subject, message } = header
-  check((subject == null || typeof subject === 'string') && (message == null || typeof message === 'string'))
-  return { timestamp: Number.isSafeInteger(timestamp) && timestamp > 0 && timestamp <= 8640000000000000
-    ? timestamp : 0, subject: subject ?? '', body: message ?? '' }
+function fields({ timestamp, subject, message }: Header) {
+  return { timestamp, subject, body: message }
 }
+
 function messageKind(type: Header['msgType']) {
-  check(type === undefined || type === 'RECORD' || type === 'CHECKBOX')
+  check(type === 'RECORD' || type === 'CHECKBOX')
   return type === 'CHECKBOX' ? 'checklist' as const : 'message' as const
 }
 
@@ -41,20 +39,21 @@ export async function receive(options: MailboxOptions, input: Incoming, routes: 
   const { header, key, owner } = await openFrame(options, data, recipientHash, signal)
   const kind = await verify(header, options.directory, signal)
   const { sender } = header
-  if (header.cmd || header.msgType === 'C2' || header.msgType === 'SPACE_SHARE') {
+  if (header.cmd !== undefined) {
     if (kind === 'verification-unavailable') return fail('verification-unavailable')
     check(kind === 'verified' && sender, 'unverified-command')
-    check(typeof header.cmd === 'string' && !descriptors.length && !header.attachments.length)
+    check(!descriptors.length && !header.attachments.length)
     const command = parseCommand(header.cmd)
-    return Object.freeze({ kind: 'command', sender, command, timestamp: fields(header).timestamp }) as VerifiedCommand
+    return Object.freeze({ kind: 'command', sender, command, timestamp: header.timestamp }) as VerifiedCommand
   }
   check(descriptors.length === header.attachments.length, 'attachment-error')
   const attachments = []
   const composite = url(data.composite)
   for (const [i, f] of header.attachments.entries()) {
     const descriptor = descriptors[i]!
-    const info = await readDescriptor(descriptor, binding(f, composite, recipientHash), options.attachmentReads)
-    attachments.push(reader(f, descriptor, key, info, options.closed, options.attachmentReads))
+    const info = binding(f, composite, recipientHash)
+    checkDescriptor(descriptor, info, 'read')
+    attachments.push(reader(f, descriptor, key, info, options.closed))
   }
   const message = { ...fields(header), content: content(header), attachments: Object.freeze(attachments) }
   if (kind === 'verified' && sender) {
@@ -79,7 +78,6 @@ export async function readFile(options: MailboxOptions, bytes: Uint8Array,
   const data = { iv: Uint8Array.from(view.iv), ciphertext: Uint8Array.from(view.ciphertext),
     composite: Uint8Array.from(view.composite), payload: Uint8Array.from(view.payload) }
   const { header, key } = await openFrame(options, data, undefined, signal)
-  check(!header.cmd)
   const fileKind = messageKind(header.msgType)
   const kind = await verify(header, options.directory, signal)
   let offset = 0

@@ -112,7 +112,7 @@ export interface Publication {
 }
 
 export interface Incoming {
-  /** Local inbox hash or stored address supplied by the host. */
+  /** Local inbox hash or active address supplied by the host. */
   readonly recipientHash: string
   readonly sealedHeader: string
   readonly descriptors: readonly string[]

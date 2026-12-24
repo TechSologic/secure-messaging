@@ -1,7 +1,7 @@
 import { attempt } from './internal.js'
 import { combine, separate } from './wire.js'
 export type * from './platform-types.js'
-export { addressHash, generateIdentity, isActiveAddress, isStoredAddress } from './address.js'
+export { addressHash, generateIdentity, isActiveAddress } from './address.js'
 export { sealGreeting, openGreeting } from './greeting.js'
 export { wrapGrant, readGrant, multipartInfo, archiveInfo, attachWorker } from './attachments.js'
 export { reopenAttachment } from './mailbox.js'

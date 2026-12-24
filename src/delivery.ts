@@ -1,5 +1,5 @@
 import { finish, writer } from './attachments.js'
-import { binding, checkUpload } from './descriptors.js'
+import { binding, checkDescriptor } from './descriptors.js'
 import { callAdapter, check, current, run, unwrap, url } from './internal.js'
 import { frame, type FileHeader, type Header } from './wire.js'
 import type { Delivery, Destination, PreparedMessage, Publication, Task } from './types.js'
@@ -37,7 +37,7 @@ async function upload<T>(pending: Pending, via: Delivery<T>, signal: AbortSignal
       const descriptor = unwrap(await via.upload(file, signal))
       current(signal)
       finish(file)
-      checkUpload(descriptor, info)
+      checkDescriptor(descriptor, info, 'upload')
       descriptors.push(descriptor)
     } finally { scope.abort() }
   }

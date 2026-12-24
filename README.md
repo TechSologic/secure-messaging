@@ -39,7 +39,7 @@ See the [typed examples](test/examples.ts), [mailbox contracts](src/types.ts) an
 
 ## Receive a message
 
-`mail.open({ recipientHash, sealedHeader, descriptors })` returns a result. The recipient selector belongs to the local inbox. Each descriptor is the original serialized archive string, in attachment order.
+`mail.open({ recipientHash, sealedHeader, descriptors })` returns a result. Supply the local inbox hash or its `ul3_` address. Pass the original serialized archive descriptors in attachment order. Each [version 2 binding](FORMAT.md#attachments-and-limits) must carry the inbox hash.
 
 | Result | Application action |
 | --- | --- |

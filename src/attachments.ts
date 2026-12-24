@@ -1,11 +1,9 @@
 import { decryptAttachmentPart, encryptAttachmentPart, exportAttachmentKey, receiveAttachmentKey }
   from '@techsologic/data-crypto/attachments'
-import { attempt, check, current, decode, run, unwrap, url } from './internal.js'
+import { attempt, check, current, decode, isHash, run, unwrap, url } from './internal.js'
 import type { IncomingFile, OutgoingFile, Task } from './types.js'
 import type { ArchiveBinding, AttachmentGrant, MailboxOptions, SavedAttachment, WorkerBridge } from './platform-types.js'
 import type { FileHeader } from './wire.js'
-import { selector } from './address.js'
-import { checkReadPolicy, type UploadBinding } from './descriptors.js'
 import { compositeSize } from './crypto.js'
 import { selectRecipientKey } from './recipient-keys.js'
 
@@ -39,7 +37,6 @@ interface ReaderState extends PartState {
 
 interface WriterState extends PartState {
   readonly usage: 'encrypt'
-  readonly info: UploadBinding
   mode: 'new' | 'inline' | 'worker' | 'complete'
   counter: number
   offset: number
@@ -74,7 +71,7 @@ export function multipartInfo(file: OutgoingFile) {
   })
 }
 
-export function writer(metadata: FileHeader, index: number, key: CryptoKey, info: UploadBinding,
+export function writer(metadata: FileHeader, index: number, key: CryptoKey, info: ArchiveBinding,
                        closed: AbortSignal) {
   const { name, type, size } = metadata
   const file: OutgoingFile = Object.freeze({
@@ -121,7 +118,7 @@ export function finish(file: OutgoingFile) {
 }
 
 export function reader(metadata: FileHeader, descriptor: string, key: CryptoKey, info: ArchiveBinding,
-                       closed: AbortSignal, policy: MailboxOptions['attachmentReads']) {
+                       closed: AbortSignal) {
   const { name, type, size, managedArchiveAccess } = metadata
   const file: IncomingFile = {
     name, type, size, descriptor,
@@ -129,7 +126,7 @@ export function reader(metadata: FileHeader, descriptor: string, key: CryptoKey,
     decryptPart(index, bytes, signal) {
       return run(closed, signal, async () => {
         check(Number.isInteger(index) && index >= 0 && index <= 0xffffffff, 'attachment-error')
-        const result = await decryptAttachmentPart(key, info, index, bytes, policy)
+        const result = await decryptAttachmentPart(key, info, index, bytes)
         check(result.ok, 'attachment-error')
         return result.value
       }, 'attachment-error')
@@ -174,20 +171,18 @@ export function attachWorker(file: IncomingFile | OutgoingFile, worker: WorkerBr
 export async function reopen(options: MailboxOptions, input: SavedAttachment, worker: WorkerBridge,
                              signal: AbortSignal) {
   const { key: encoded, iv, addr, v, sample } = input
-  checkReadPolicy(input, options.attachmentReads)
-  const hash = addr === undefined ? undefined : await selector(addr)
-  const info = Object.freeze({ key: encoded, iv, ...(hash ? { addr: hash } : {}),
-    ...(v === undefined ? {} : { v }) })
+  check(v === 2 && isHash(addr), 'attachment-error')
+  const info = Object.freeze({ key: encoded, iv, addr, v })
   const composite = decode(info.key)
   check(composite.length === compositeSize && decode(info.iv).length === 12, 'attachment-error')
   if (sample) check(Number.isInteger(sample.index) && sample.index >= 0 && sample.index <= 0xffffffff, 'attachment-error')
   const authenticate = sample && (async (key: CryptoKey) => {
-    const part = await decryptAttachmentPart(key, info, sample.index, sample.bytes, options.attachmentReads)
+    const part = await decryptAttachmentPart(key, info, sample.index, sample.bytes)
     if (!part.ok) return
     part.value.fill(0)
     return true
   })
   const { key } = await selectRecipientKey(options,
-    { recipientHash: hash, composite, usage: 'attachment' }, signal, authenticate)
+    { recipientHash: addr, composite, usage: 'attachment' }, signal, authenticate)
   await transfer({ key, usage: 'decrypt', info }, worker, signal)
 }

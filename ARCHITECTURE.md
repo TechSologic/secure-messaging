@@ -14,11 +14,11 @@ The mailbox uses a private weak map for reply context. The original item must ha
 | --- | --- |
 | [address](src/address.ts) | Address syntax, key commitments, generation and private recipient handles |
 | [compose](src/compose.ts) and [signatures](src/signatures.ts) | Allowed content, address and identity signers, reply proof, signed field selection and directory fallback |
-| [crypto](src/crypto.ts) and [wire](src/wire.ts) | Recipient exchange, authenticated encryption, length checks, command data and framing |
+| [crypto](src/crypto.ts) and [wire](src/wire.ts) | Recipient exchange, authenticated encryption, shared header limits, required message types, command data and framing |
 | [recipient keys](src/recipient-keys.ts) | Candidate selection, authentication and cleanup of private key copies |
 | [read](src/read.ts) and [mailbox](src/mailbox.ts) | Sender classification, verified commands, reply provenance and session scope |
 | [delivery](src/delivery.ts) | Upload order, publication retries and cancellation |
-| [descriptors](src/descriptors.ts) | Outgoing archive checks, incoming descriptor binding and read policy |
+| [descriptors](src/descriptors.ts) | Version 2 archive binding checks for uploads and reads |
 | [attachments](src/attachments.ts) | Writer lifetime, worker handoff and part encryption through Data Crypto |
 | [greeting](src/greeting.ts) | Address-readable text without sender identity |
 | [reports](src/reports.ts) and [report proof](src/report-proof.ts) | Report key commitments, domain-specific proof and display fingerprint |
