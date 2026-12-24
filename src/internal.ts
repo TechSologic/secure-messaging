@@ -20,6 +20,12 @@ export function attempt<T>(work: () => T, fallback: Failure = 'attachment-error'
   catch (error) { return { ok: false, reason: error instanceof Rejection ? error.reason : fallback } }
 }
 
+// Adapters can fail before returning a promise or reject it during I/O.
+export async function callAdapter<T>(call: () => Task<T>, fallback: Failure): Task<T> {
+  try { return await call() }
+  catch { return { ok: false, reason: fallback } }
+}
+
 export function current(signal: AbortSignal) {
   check(!signal.aborted, 'cancelled')
 }

@@ -33,7 +33,7 @@ async function send(address, publicKey, from, delivery) {
 }
 ```
 
-For anonymous messages use `sealAnonymous({ to, subject, body, attachments })` with a bound recipient. The sender needs no mailbox. Both methods return the same prepared-message interface. The example makes one delivery attempt. Retain the prepared object and the same adapter until the final attempt when implementing retries.
+For anonymous messages use `sealAnonymous({ to, subject, body, attachments })` with a bound recipient. The sender needs no mailbox. Both methods return the same prepared-message interface. The example makes one delivery attempt. For retries, retain the prepared object and use the same adapter. If `deliver` returns `outcome-unknown`, check whether the service accepted the message before retrying. A partial upload failure requires cleanup and a fresh seal. See [delivery state](ARCHITECTURE.md#delivery-state).
 
 See the [typed examples](test/examples.ts), [mailbox contracts](src/types.ts) and [platform contracts](src/platform-types.ts).
 
@@ -56,7 +56,7 @@ A verified signature establishes who signed the header. Application policy deter
 
 An upload callback receives one `OutgoingFile` at a time. Use its index to select the original file. Call `encryptNext` for sequential plaintext parts, including one empty part for an empty file. Retry storage with the ciphertext already returned. Call `multipartInfo` for upload initialization or `archiveInfo` for the worker descriptor. A worker uses `attachWorker` instead of the inline writer.
 
-An incoming file exposes `decryptPart`. The platform adapter can also supply an authorized worker with the decryption key. `reopenAttachment` accepts a stored binding with an optional encrypted sample for selecting among several candidate keys. Combined message files use `mail.sealFile` and `mail.openFile`. Whole-file ciphertexts stored separately can be reframed using `combineFile` and `detachFile`.
+An incoming file exposes `decryptPart`. The platform adapter can supply an authorized worker with the decryption key again after a restart. `reopenAttachment` accepts a stored binding with an optional encrypted sample for selecting among several candidate keys. Combined message files use `mail.sealFile` and `mail.openFile`. Whole-file ciphertexts stored separately can be reframed using `combineFile` and `detachFile`.
 
 ## Build and test
 

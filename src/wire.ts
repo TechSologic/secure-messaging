@@ -1,6 +1,7 @@
-import { check, concat, current, decode, fail, random, text, unwrap, utf8, validSize } from './internal.js'
-import { compositeSize, decapsulate, decrypt, encrypt, matchesOwner } from './crypto.js'
-import type { FileInfo } from './types.js'
+import { check, concat, current, decode, random, text, utf8, validSize } from './internal.js'
+import { compositeSize, decrypt, encrypt } from './crypto.js'
+import { selectRecipientKey } from './recipient-keys.js'
+import type { Command, FileInfo } from './types.js'
 import type { MailboxOptions } from './platform-types.js'
 
 export interface FileHeader extends FileInfo {
@@ -24,6 +25,13 @@ export interface Header {
   spaceTransfer?: { password?: string }
   sharedSpaceInvite?: unknown
   nodeReport?: { version: number, key: string, signature: string }
+}
+
+export function parseCommand(json: string): Command {
+  const command: Command = JSON.parse(json)
+  check(command && Number.isSafeInteger(command.id) && typeof command.type === 'string'
+    && command.type.length && typeof command.response === 'boolean')
+  return command
 }
 
 function u32(n: number) {
@@ -96,32 +104,18 @@ function readHeader(bytes: Uint8Array): Header {
 
 export async function openFrame(options: MailboxOptions, input: ReturnType<typeof parseFrame>,
                                 recipientHash: string | undefined, signal: AbortSignal) {
-  const keys = unwrap(await options.keys.decryptionKeys(recipientHash, signal))
-  try {
-    current(signal)
-    check(keys.length, 'key-unavailable')
-    for (const candidate of keys) {
-      let key: CryptoKey
-      let bytes: Uint8Array
-      try {
-        key = await decapsulate(input.composite, candidate.privateKey,
-          !!recipientHash && options.workerKeyTransport === 'jwk')
-        bytes = await decrypt(key, input.iv, input.ciphertext)
-      } catch {
-        current(signal)
-        continue
-      }
-      try {
-        current(signal)
-        const owner = candidate.owner && matchesOwner(candidate.privateKey, candidate.owner.publicKey)
-          ? { address: candidate.owner.address, publicKey: Uint8Array.from(candidate.owner.publicKey) } : undefined
-        return { header: readHeader(bytes), key, owner }
-      } finally { bytes.fill(0) }
-    }
-    return fail('invalid-message')
-  } finally {
-    for (const candidate of keys) candidate.privateKey.fill(0)
-  }
+  const request = { recipientHash, composite: input.composite,
+    usage: recipientHash ? 'inbox' as const : 'portable' as const }
+  const { key, owner, verified } = await selectRecipientKey(options, request, signal, async key => {
+    const bytes = await decrypt(key, input.iv, input.ciphertext).catch(() => undefined)
+    if (!bytes) return
+    try {
+      current(signal)
+      return readHeader(bytes)
+    } finally { bytes.fill(0) }
+  })
+  check(verified)
+  return { key, owner, header: verified }
 }
 
 /** Convert whole-file framing without opening or serializing the signed header. */

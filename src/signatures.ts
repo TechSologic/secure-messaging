@@ -2,7 +2,7 @@ import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js'
 import { contentDigest } from '@techsologic/data-crypto/proofs'
 import { commitments, isActiveAddress, resolve, validationFingerprint } from './address.js'
 import { Buffer } from 'buffer'
-import { check, current, decode, fail, unwrap, url, utf8, validSize } from './internal.js'
+import { callAdapter, check, current, decode, fail, unwrap, url, utf8, validSize } from './internal.js'
 import type { Directory, KeyStore } from './platform-types.js'
 import type { CommandDraft } from './types.js'
 import type { Header } from './wire.js'
@@ -41,7 +41,8 @@ export async function sign(header: Header, source: CommandDraft['from'], destina
   check(isActiveAddress(source.address), 'invalid-address')
   check(source.kind === 'address' || source.kind === 'identity')
   current(signal)
-  const keys = unwrap(await store.signingKeys(Object.freeze({ ...source }), signal))
+  const keys = unwrap(await callAdapter(
+    () => store.signingKeys(Object.freeze({ ...source }), signal), 'key-unavailable'))
   try {
     current(signal)
     check(keys.address === source.address && validSize(keys.keyId), 'key-mismatch')
@@ -81,10 +82,10 @@ export async function verify(header: Header, directory: Directory, signal: Abort
     }
 
     current(signal)
-    const result = await directory.verificationKeys({ addressHash, validationFingerprint: expected },
-      header.kid ?? 0, signal).catch(() => undefined)
+    const result = await callAdapter(() => directory.verificationKeys(
+      { addressHash, validationFingerprint: expected }, header.kid ?? 0, signal), 'verification-unavailable')
     current(signal)
-    if (!result?.ok) return 'verification-unavailable'
+    if (!result.ok) return 'verification-unavailable'
     let matched = false
     for (const candidate of result.value) {
       const key = Uint8Array.from(candidate)

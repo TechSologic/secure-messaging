@@ -5,11 +5,11 @@ import { prepare } from './delivery.js'
 import { check, current, decode, random, run, url, validSize } from './internal.js'
 import { resolveMimeType } from './mime.js'
 import { sign } from './signatures.js'
-import { checkMetadata, checkText, frame } from './wire.js'
+import { checkMetadata, checkText, frame, parseCommand } from './wire.js'
 import type { Header, FileHeader } from './wire.js'
 import type { MailboxOptions } from './platform-types.js'
 import type {
-  AnonymousDraft, Attachment, Command, CommandDraft, Draft, FileDraft, PreparedMessage, Task
+  AnonymousDraft, Attachment, CommandDraft, Draft, FileDraft, PreparedMessage, Task
 } from './types.js'
 
 function validateDraft(draft: Draft | AnonymousDraft | FileDraft, anonymous = false) {
@@ -51,13 +51,6 @@ export function sealAnonymous(draft: AnonymousDraft, signal?: AbortSignal): Task
     current(active)
     return prepare(header, target.destination, 'anonymous', keys)
   })
-}
-
-export function parseCommand(json: string): Command {
-  const command: Command = JSON.parse(json)
-  check(command && Number.isSafeInteger(command.id) && typeof command.type === 'string'
-    && command.type.length && typeof command.response === 'boolean')
-  return command
 }
 
 function commandHeader(draft: CommandDraft): Header {

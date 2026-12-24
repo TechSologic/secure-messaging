@@ -4,7 +4,7 @@ import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js'
 import { commitments, encryptionFingerprint, validationFingerprint } from './address.js'
 import { encapsulate } from './crypto.js'
 import { prepare } from './delivery.js'
-import { check, current, isHash, run, unwrap } from './internal.js'
+import { callAdapter, check, current, isHash, run, unwrap } from './internal.js'
 import { fingerprint, signReport } from './report-proof.js'
 import type { Header } from './wire.js'
 
@@ -28,7 +28,7 @@ export function reportDestination(address: string): Task<ReportDestination> {
 }
 
 async function loadKeys(store: ReportKeyStore, signal: AbortSignal) {
-  const seed = unwrap(await store.loadSeed(signal))
+  const seed = unwrap(await callAdapter(() => store.loadSeed(signal), 'key-unavailable'))
   try {
     current(signal)
     return ml_dsa65.keygen(seed)

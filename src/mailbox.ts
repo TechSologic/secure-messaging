@@ -1,7 +1,7 @@
 import { commitments, resolve, targetOf } from './address.js'
 import { reopen } from './attachments.js'
 import { compose, composeCommand, portable } from './compose.js'
-import { check, current, run, unwrap } from './internal.js'
+import { callAdapter, check, current, run, unwrap } from './internal.js'
 import { readFile, receive } from './read.js'
 import type { Replies } from './read.js'
 import type { SavedAttachment, MailboxOptions, WorkerBridge } from './platform-types.js'
@@ -25,7 +25,8 @@ export function createMailbox(config: MailboxOptions): Mailbox {
           (draft.kind === undefined || draft.kind === 'message' || draft.kind === 'checklist'), 'route-changed')
         const { addressHash, validationFingerprint } = await commitments(route.to)
         current(active)
-        const key = unwrap(await options.directory.encryptionKey({ addressHash, validationFingerprint }, active))
+        const key = unwrap(await callAdapter(() => options.directory.encryptionKey(
+          { addressHash, validationFingerprint }, active), 'key-unavailable'))
         return compose(options, route.from, await resolve(route.to, key), draft, active)
       })
     },

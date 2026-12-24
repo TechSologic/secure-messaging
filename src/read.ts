@@ -1,11 +1,11 @@
 import { hashAddress, isActiveAddress, resolve, selector } from './address.js'
-import { binding, reader, validateDescriptor } from './attachments.js'
-import { parseCommand } from './compose.js'
+import { reader } from './attachments.js'
+import { binding, readDescriptor } from './descriptors.js'
 import { decrypt } from './crypto.js'
 import { check, decode, fail, run, url } from './internal.js'
 import { reportFingerprint } from './report-proof.js'
 import { verify } from './signatures.js'
-import { inboxFrame, openFrame, parseFrame } from './wire.js'
+import { inboxFrame, openFrame, parseCommand, parseFrame } from './wire.js'
 import type { Header } from './wire.js'
 import type { MailboxOptions } from './platform-types.js'
 import type { Incoming, Opened, OpenedFile, VerifiedCommand, VerifiedMessage } from './types.js'
@@ -18,14 +18,18 @@ function fields(header: Header) {
   return { timestamp: Number.isSafeInteger(timestamp) && timestamp > 0 && timestamp <= 8640000000000000
     ? timestamp : 0, subject: subject ?? '', body: message ?? '' }
 }
+function messageKind(type: Header['msgType']) {
+  check(type === undefined || type === 'RECORD' || type === 'CHECKBOX')
+  return type === 'CHECKBOX' ? 'checklist' as const : 'message' as const
+}
+
 function content(header: Header) {
   if (header.msgType === 'SPACE_TRANSFER') {
     const password = header.spaceTransfer?.password
     check(password === undefined || typeof password === 'string')
     return Object.freeze({ kind: 'transfer' as const, ...(password === undefined ? {} : { password }) })
   }
-  check(header.msgType === undefined || header.msgType === 'RECORD' || header.msgType === 'CHECKBOX')
-  return Object.freeze({ kind: header.msgType === 'CHECKBOX' ? 'checklist' as const : 'message' as const })
+  return Object.freeze({ kind: messageKind(header.msgType) })
 }
 
 export async function receive(options: MailboxOptions, input: Incoming, routes: Replies,
@@ -49,8 +53,7 @@ export async function receive(options: MailboxOptions, input: Incoming, routes: 
   const composite = url(data.composite)
   for (const [i, f] of header.attachments.entries()) {
     const descriptor = descriptors[i]!
-    const info = await validateDescriptor(descriptor, binding(f, composite, recipientHash),
-      options.attachmentReads === 'allow-single-iv', true)
+    const info = await readDescriptor(descriptor, binding(f, composite, recipientHash), options.attachmentReads)
     attachments.push(reader(f, descriptor, key, info, options.closed, options.attachmentReads))
   }
   const message = { ...fields(header), content: content(header), attachments: Object.freeze(attachments) }
@@ -76,7 +79,8 @@ export async function readFile(options: MailboxOptions, bytes: Uint8Array,
   const data = { iv: Uint8Array.from(view.iv), ciphertext: Uint8Array.from(view.ciphertext),
     composite: Uint8Array.from(view.composite), payload: Uint8Array.from(view.payload) }
   const { header, key } = await openFrame(options, data, undefined, signal)
-  check(!header.cmd && (header.msgType === undefined || header.msgType === 'RECORD' || header.msgType === 'CHECKBOX'))
+  check(!header.cmd)
+  const fileKind = messageKind(header.msgType)
   const kind = await verify(header, options.directory, signal)
   let offset = 0
   const attachments = header.attachments.map(({ name, type, size, iv, encryptedLen }) => {
@@ -90,6 +94,6 @@ export async function readFile(options: MailboxOptions, bytes: Uint8Array,
   check(offset === data.payload.length, 'attachment-error')
   const author: OpenedFile['author'] = kind === 'verified' ? { kind, sender: header.sender! }
     : { kind, ...(typeof header.sender === 'string' ? { claimedSender: header.sender } : {}) }
-  return Object.freeze({ ...fields(header), kind: header.msgType === 'RECORD' ? 'message' : 'checklist',
+  return Object.freeze({ ...fields(header), kind: fileKind,
     author: Object.freeze(author), attachments: Object.freeze(attachments) })
 }

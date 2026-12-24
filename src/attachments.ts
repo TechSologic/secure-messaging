@@ -1,12 +1,13 @@
 import { decryptAttachmentPart, encryptAttachmentPart, exportAttachmentKey, receiveAttachmentKey }
   from '@techsologic/data-crypto/attachments'
-import { attempt, base64, check, current, decode, fail, run, unwrap, url } from './internal.js'
+import { attempt, check, current, decode, run, unwrap, url } from './internal.js'
 import type { IncomingFile, OutgoingFile, Task } from './types.js'
-import type { ArchiveBinding, AttachmentGrant, MailboxOptions, WorkerBridge } from './platform-types.js'
+import type { ArchiveBinding, AttachmentGrant, MailboxOptions, SavedAttachment, WorkerBridge } from './platform-types.js'
 import type { FileHeader } from './wire.js'
 import { selector } from './address.js'
-import type { SavedAttachment } from './platform-types.js'
-import { compositeSize, decapsulate } from './crypto.js'
+import { checkReadPolicy, type UploadBinding } from './descriptors.js'
+import { compositeSize } from './crypto.js'
+import { selectRecipientKey } from './recipient-keys.js'
 
 const grants = new WeakMap<AttachmentGrant, unknown>()
 function makeGrant(material: unknown): AttachmentGrant {
@@ -21,17 +22,30 @@ export function grantData(grant: AttachmentGrant) {
   return structuredClone(grants.get(grant))
 }
 
-interface PartState {
-  key: CryptoKey
-  info: ArchiveBinding
-  closed: AbortSignal
-  usage: 'encrypt' | 'decrypt'
-  mode?: 'inline' | 'worker'
-  complete: boolean
+interface WorkerKey {
+  readonly key: CryptoKey
+  readonly info: ArchiveBinding
+  readonly usage: 'encrypt' | 'decrypt'
+}
+
+interface PartState extends WorkerKey {
+  readonly closed: AbortSignal
   busy: boolean
 }
 
-const states = new WeakMap<OutgoingFile | IncomingFile, PartState>()
+interface ReaderState extends PartState {
+  readonly usage: 'decrypt'
+}
+
+interface WriterState extends PartState {
+  readonly usage: 'encrypt'
+  readonly info: UploadBinding
+  mode: 'new' | 'inline' | 'worker' | 'complete'
+  counter: number
+  offset: number
+}
+
+const states = new WeakMap<OutgoingFile | IncomingFile, WriterState | ReaderState>()
 function stateOf(file: IncomingFile | OutgoingFile) {
   const state = states.get(file)
   check(state, 'attachment-error')
@@ -46,14 +60,11 @@ export function readGrant(file: IncomingFile) {
   })
 }
 
-export function binding(f: FileHeader, composite: string, hash: string) {
-  return Object.freeze({ key: composite, iv: base64(decode(f.iv)), addr: hash, v: 2 as const })
-}
 export function archiveInfo(file: OutgoingFile) {
   return attempt(() => {
     const state = stateOf(file)
-    check(state.usage === 'encrypt' && state.info.v === 2, 'attachment-error')
-    return { ...state.info, v: 2 as const }
+    check(state.usage === 'encrypt', 'attachment-error')
+    return { ...state.info }
   })
 }
 export function multipartInfo(file: OutgoingFile) {
@@ -63,67 +74,55 @@ export function multipartInfo(file: OutgoingFile) {
   })
 }
 
-export async function validateDescriptor(raw: string, expected: ReturnType<typeof binding>, allowSingle: boolean,
-                                         incoming = false) {
-  check(typeof raw === 'string' && raw.length > 0, 'attachment-error')
-  const archive = JSON.parse(raw)
-  const arr = archive?.arr
-  check(archive?.t === 'Msg' && arr && arr.key === expected.key && arr.iv === expected.iv
-    && (arr.v === 2 || (allowSingle && (arr.v === undefined || arr.v === 1))), 'attachment-error')
-  if (incoming && arr.addr !== undefined) {
-    check(await selector(arr.addr) === expected.addr, 'attachment-error')
-  } else if (incoming) check(allowSingle, 'attachment-error')
-  else check(arr.addr === expected.addr && archive.m == null, 'attachment-error')
-  return Object.freeze({ key: arr.key, iv: arr.iv, addr: expected.addr,
-    ...(arr.v !== undefined ? { v: arr.v } : {}) }) as ArchiveBinding
-}
-
-export function writer(metadata: FileHeader, index: number, key: CryptoKey, info: ReturnType<typeof binding>,
+export function writer(metadata: FileHeader, index: number, key: CryptoKey, info: UploadBinding,
                        closed: AbortSignal) {
   const { name, type, size } = metadata
-  let offset = 0
-  let counter = 0
-  const state: PartState = { key, info, closed, usage: 'encrypt', complete: false, busy: false }
-  const file: OutgoingFile = {
+  const file: OutgoingFile = Object.freeze({
     name, type, size, index,
-    encryptNext(plaintext, signal) {
-      return run(closed, signal, async active => {
-        check(states.has(file) && !state.busy && !state.complete && state.mode !== 'worker', 'attachment-error')
-        check(plaintext instanceof Uint8Array && (plaintext.length > 0 || size === 0)
-          && offset + plaintext.length <= size, 'attachment-error')
-        state.mode = 'inline'
-        state.busy = true
-        const length = plaintext.length
-        try {
-          const result = await encryptAttachmentPart(key, info, counter, plaintext)
-          current(active)
-          check(result.ok, 'attachment-error')
-          counter++
-          offset += length
-          state.complete = offset === size
-          return result.value
-        } catch (error) {
-          // A started encryption consumes the counter even if its caller cancels.
-          states.delete(file)
-          throw error
-        } finally { state.busy = false }
-      }, 'attachment-error')
+    encryptNext(bytes: Uint8Array, signal?: AbortSignal) {
+      return encryptNext(file, bytes, signal)
     }
-  }
-  states.set(file, state)
-  return Object.freeze(file)
+  })
+  states.set(file, { key, info, closed, usage: 'encrypt', mode: 'new', counter: 0, offset: 0, busy: false })
+  closed.addEventListener('abort', () => states.delete(file), { once: true })
+  return file
+}
+
+function encryptNext(file: OutgoingFile, plaintext: Uint8Array, signal?: AbortSignal) {
+  const state = states.get(file)
+  return run(state?.closed, signal, async active => {
+    check(state?.usage === 'encrypt' && !state.busy &&
+      (state.mode === 'new' || state.mode === 'inline'), 'attachment-error')
+    check(plaintext instanceof Uint8Array && (plaintext.length > 0 || file.size === 0)
+      && state.offset + plaintext.length <= file.size, 'attachment-error')
+    state.mode = 'inline'
+    state.busy = true
+    const length = plaintext.length
+    try {
+      const result = await encryptAttachmentPart(state.key, state.info, state.counter, plaintext)
+      current(active)
+      check(result.ok, 'attachment-error')
+      state.counter++
+      state.offset += length
+      if (state.offset === file.size) state.mode = 'complete'
+      return result.value
+    } catch (error) {
+      // A started encryption consumes the counter even if its caller cancels.
+      states.delete(file)
+      throw error
+    } finally { state.busy = false }
+  }, 'attachment-error')
 }
 
 export function finish(file: OutgoingFile) {
   const state = stateOf(file)
-  check(state.complete && !state.busy, 'attachment-error')
+  check(state.usage === 'encrypt' && state.mode === 'complete' && !state.busy, 'attachment-error')
   states.delete(file)
 }
 
 export function reader(metadata: FileHeader, descriptor: string, key: CryptoKey, info: ArchiveBinding,
                        closed: AbortSignal, policy: MailboxOptions['attachmentReads']) {
   const { name, type, size, managedArchiveAccess } = metadata
-  const state: PartState = { key, info, closed, usage: 'decrypt', complete: false, busy: false }
   const file: IncomingFile = {
     name, type, size, descriptor,
     ...(managedArchiveAccess != null ? { access: makeGrant(managedArchiveAccess) } : {}),
@@ -136,16 +135,20 @@ export function reader(metadata: FileHeader, descriptor: string, key: CryptoKey,
       }, 'attachment-error')
     }
   }
-  states.set(file, state)
+  states.set(file, { key, info, closed, usage: 'decrypt', busy: false })
   return Object.freeze(file)
 }
 
-async function transfer(state: PartState, worker: WorkerBridge, signal: AbortSignal) {
+async function transfer(state: WorkerKey, worker: WorkerBridge, signal: AbortSignal) {
   const { info, key, usage } = state
   current(signal)
-  const material = worker.acceptsKeyHandle
-    ? key.extractable ? await receiveAttachmentKey(await exportAttachmentKey(key), usage, false) : key
-    : await exportAttachmentKey(key)
+  let material: CryptoKey | JsonWebKey = key
+  if (!worker.acceptsKeyHandle) {
+    check(key.extractable, 'attachment-error')
+    material = await exportAttachmentKey(key)
+  } else if (key.extractable) {
+    material = await receiveAttachmentKey(await exportAttachmentKey(key), usage, false)
+  }
   current(signal)
   unwrap(await worker.transfer(info, usage, material, signal))
 }
@@ -154,13 +157,16 @@ export function attachWorker(file: IncomingFile | OutgoingFile, worker: WorkerBr
                              signal?: AbortSignal): Task<void> {
   const state = states.get(file)
   return run(state?.closed, signal, async active => {
-    check(state && !state.busy && !state.mode, 'attachment-error')
-    state.mode = 'worker'
+    check(state && !state.busy, 'attachment-error')
+    if (state.usage === 'encrypt') {
+      check(state.mode === 'new', 'attachment-error')
+      state.mode = 'worker'
+    }
     state.busy = true
     try {
       await transfer(state, worker, active)
       current(active)
-      state.complete = true
+      if (state.usage === 'encrypt') state.mode = 'complete'
     } finally { state.busy = false }
   }, 'attachment-error')
 }
@@ -168,31 +174,20 @@ export function attachWorker(file: IncomingFile | OutgoingFile, worker: WorkerBr
 export async function reopen(options: MailboxOptions, input: SavedAttachment, worker: WorkerBridge,
                              signal: AbortSignal) {
   const { key: encoded, iv, addr, v, sample } = input
-  const allowSingle = options.attachmentReads === 'allow-single-iv'
-  check(addr !== undefined || allowSingle, 'attachment-error')
+  checkReadPolicy(input, options.attachmentReads)
   const hash = addr === undefined ? undefined : await selector(addr)
   const info = Object.freeze({ key: encoded, iv, ...(hash ? { addr: hash } : {}),
     ...(v === undefined ? {} : { v }) })
   const composite = decode(info.key)
-  check(composite.length === compositeSize && decode(info.iv).length === 12
-    && (info.v === 2 || (allowSingle
-      && (info.v === 1 || info.v === undefined))), 'attachment-error')
-  const candidates = unwrap(await options.keys.decryptionKeys(info.addr, signal))
-  try {
-    current(signal)
-    // Decapsulation alone cannot select a key. Use an authenticated part if the selector is ambiguous.
-    check(candidates.length && (candidates.length === 1 || sample), 'key-unavailable')
-    for (const candidate of candidates) {
-      current(signal)
-      const key = await decapsulate(composite, candidate.privateKey, options.workerKeyTransport === 'jwk')
-      if (sample) {
-        check(Number.isInteger(sample.index) && sample.index >= 0 && sample.index <= 0xffffffff, 'attachment-error')
-        const part = await decryptAttachmentPart(key, info, sample.index, sample.bytes, options.attachmentReads)
-        if (!part.ok) continue
-        part.value.fill(0)
-      }
-      return await transfer({ key, usage: 'decrypt', info, closed: options.closed, complete: false, busy: false }, worker, signal)
-    }
-    fail('attachment-error')
-  } finally { for (const candidate of candidates) candidate.privateKey.fill(0) }
+  check(composite.length === compositeSize && decode(info.iv).length === 12, 'attachment-error')
+  if (sample) check(Number.isInteger(sample.index) && sample.index >= 0 && sample.index <= 0xffffffff, 'attachment-error')
+  const authenticate = sample && (async (key: CryptoKey) => {
+    const part = await decryptAttachmentPart(key, info, sample.index, sample.bytes, options.attachmentReads)
+    if (!part.ok) return
+    part.value.fill(0)
+    return true
+  })
+  const { key } = await selectRecipientKey(options,
+    { recipientHash: hash, composite, usage: 'attachment' }, signal, authenticate)
+  await transfer({ key, usage: 'decrypt', info }, worker, signal)
 }

@@ -14,19 +14,35 @@ The mailbox uses a private weak map for reply context. The original item must ha
 | --- | --- |
 | [address](src/address.ts) | Address syntax, key commitments, generation and private recipient handles |
 | [compose](src/compose.ts) and [signatures](src/signatures.ts) | Allowed content, address and identity signers, reply proof, signed field selection and directory fallback |
-| [crypto](src/crypto.ts) and [wire](src/wire.ts) | Recipient exchange, key usage, length checks, authenticated decryption and framing |
+| [crypto](src/crypto.ts) and [wire](src/wire.ts) | Recipient exchange, authenticated encryption, length checks, command data and framing |
+| [recipient keys](src/recipient-keys.ts) | Candidate selection, authentication and cleanup of private key copies |
 | [read](src/read.ts) and [mailbox](src/mailbox.ts) | Sender classification, verified commands, reply provenance and session scope |
-| [delivery](src/delivery.ts) and [attachments](src/attachments.ts) | Upload order, descriptor validation, immutable retries, key transfer and part encryption through Data Crypto |
+| [delivery](src/delivery.ts) | Upload order, publication retries and cancellation |
+| [descriptors](src/descriptors.ts) | Outgoing archive checks, incoming descriptor binding and read policy |
+| [attachments](src/attachments.ts) | Writer lifetime, worker handoff and part encryption through Data Crypto |
 | [greeting](src/greeting.ts) | Address-readable text without sender identity |
 | [reports](src/reports.ts) and [report proof](src/report-proof.ts) | Report key commitments, domain-specific proof and display fingerprint |
 | [internal](src/internal.ts) | Byte encoding, cancellation and result translation |
+
+## Delivery state
+
+| State | Allowed operation | Result |
+| --- | --- | --- |
+| Prepared | Start delivery | Upload each file in order. Prepare one frozen publication. |
+| Busy | Wait for the current attempt | A second delivery call returns `unavailable`. |
+| Ready | Retry with the same adapter | Reuse the exact header and descriptors. No uploads repeat. |
+| Finished | Close the handle | Success, a partial upload failure or closure prevents another send. |
+
+A callback can fail before returning a promise or reject it later. Key-store exceptions return `key-unavailable`. A directory outage leaves sender verification unavailable. The command handler receives no payload in that case.
+
+Before handoff, cancellation prevents publication. After `publish` starts, an exception, interruption or loss of acknowledgement returns `outcome-unknown`. The caller must reconcile the attempt before retrying with the same delivery ID or capability. An explicit failure from `publish` retains the complete publication for retry while the handle is open. Acknowledged success consumes the handle even if cancellation prevents returning its receipt.
 
 ## Trusted adapters
 
 - `KeyStore` returns fresh, disposable secret byte arrays. Signing and decryption operations clear their copies, including unused candidates. The application protects durable storage and controls which keys can be returned. Key generation hands ownership of the generated private keys to the application. Clear them after secure storage.
 - `Directory` returns candidate public keys. Verification uses the address commitment before accepting a signature. An invalid embedded key ends verification. Applications apply contact and authority policy separately.
-- `Delivery` owns the route, delivery ID, upload capability, source files and remote transactions. It must check that its route still matches the publication destination, enforce quotas, complete uploads and return public descriptors. Keep the same adapter for every attempt. A failed partial upload requires cleanup and a fresh seal. A publish retry retains the exact sealed header and ordered descriptor strings. Reconcile an uncertain outcome, especially a cancellation during publication, before retrying.
-- `WorkerBridge` transfers keys only to a trusted worker endpoint. The default is a non-extractable, single-usage handle. Set `workerKeyTransport: 'jwk'` only for endpoints requiring JSON key transfer. The worker must import the material with the indicated usage, check the binding and end access on cancellation. A worker writer owns counter sequencing and upload completion.
+- `Delivery` owns the route, delivery ID, upload capability, source files and remote transactions. It must check that its route still matches the publication destination, enforce quotas, complete uploads and return public descriptors. A failed partial upload requires cleanup and a fresh seal.
+- `WorkerBridge` transfers keys only to a trusted worker endpoint. The default is a non-extractable, single-usage handle. Set `workerKeyTransport: 'jwk'` only for endpoints requiring JSON key transfer. The worker must import the material with the indicated usage, check the binding and end access on cancellation. A worker writer owns counter sequencing and upload completion. Handoff consumes its write capability even if the worker fails to acknowledge. A read-only attachment can be supplied again to a restarted worker while the mailbox is open.
 - Archive grants are confidential application material. The platform adapter wraps JSON-compatible grants and recovers them from opened attachments. The application validates grant semantics and strips local metadata before publication.
 
 ## Trust limits
