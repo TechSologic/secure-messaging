@@ -70,9 +70,19 @@ See the [typed worker examples](test/examples.ts). The [key derivation and signe
 
 Combined message files use `mail.sealFile` and `mail.openFile`. A signed portable file verifies its whole-file digest on `read()`. Use `combineFile` and `detachFile` for separately stored whole-file ciphertexts.
 
+## Install from GitHub
+
+Use the full commit ID in the dependency URL and commit the resulting lockfile.
+The archive includes JavaScript and declarations in `dist/` so installation
+works with lifecycle scripts disabled.
+
+```sh
+npm install --save-exact "https://codeload.github.com/TechSologic/secure-messaging/tar.gz/$COMMIT"
+```
+
 ## Build and test
 
-Use Node.js 22.12 or newer with Web Crypto.
+Use Node.js 22.12 or newer with Web Crypto. Run `npm run build` after editing `src/` and commit the generated `dist/` files with the source.
 
 ```sh
 npm ci --ignore-scripts

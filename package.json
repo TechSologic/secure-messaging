@@ -4,6 +4,10 @@
   "version": "0.1.0-alpha.0",
   "private": true,
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TechSologic/secure-messaging.git"
+  },
   "license": "AGPL-3.0-only",
   "engines": {
     "node": ">=22.12"
