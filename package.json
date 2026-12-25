@@ -1,8 +1,7 @@
 {
   "name": "@techsologic/secure-messaging",
   "description": "Recipient-bound encrypted messages, signed commands, reports and streamed attachments",
-  "version": "0.1.0-alpha.0",
-  "private": true,
+  "version": "0.1.0-beta.1",
   "type": "module",
   "repository": {
     "type": "git",
@@ -31,6 +30,7 @@
     "src",
     "FORMAT.md",
     "ARCHITECTURE.md",
+    "RELEASING.md",
     "test/examples.ts"
   ],
   "scripts": {
