@@ -3,7 +3,8 @@ import { combine, separate } from './wire.js'
 export type * from './platform-types.js'
 export { addressHash, generateIdentity, isActiveAddress } from './address.js'
 export { sealGreeting, openGreeting } from './greeting.js'
-export { wrapGrant, readGrant, multipartInfo, archiveInfo, attachWorker } from './attachments.js'
+export { wrapGrant, readGrant, multipartInfo, archiveInfo, attachWorker, recordWorkerPart,
+  decryptVerifiedPart } from './attachments.js'
 export { reopenAttachment } from './mailbox.js'
 
 /** Reframe separately stored whole-file ciphertexts. Streamed parts have their own reader. */

@@ -16,7 +16,7 @@ function receiver() {
     } }, directory: { verificationKeys: assert.fail } })
 }
 
-test('fixed signed inbox, portable message and two-part anonymous upload', async () => {
+test('fixed signed inbox, portable message and signed and anonymous two-part streams', async () => {
   const mailbox = receiver()
   const item = value(await mailbox.open(data.signedInput))
   assert.equal(item.kind, 'verified')
@@ -25,6 +25,13 @@ test('fixed signed inbox, portable message and two-part anonymous upload', async
   const portable = value(await mailbox.openFile(raw(data.portable)))
   assert.equal(portable.author.sender, data.sender)
   assert.deepEqual(value(await portable.attachments[0].read()), plainFixture)
+  const signed = value(await mailbox.open(data.signedStream))
+  assert.equal(signed.kind, 'verified')
+  assert.equal(signed.sender, data.sender)
+  for (const index of [1, 0]) {
+    assert.deepEqual(value(await signed.attachments[0].decryptPart(index, raw(data.signedChunks[index]))),
+      index ? plainFixture.slice(3) : plainFixture.slice(0, 3))
+  }
   const dropped = value(await mailbox.open(data.input))
   assert.equal(dropped.kind, 'unsigned')
   const result = []
@@ -60,6 +67,7 @@ test('saved attachment selects a key by authenticating the sample before worker 
     return ok()
   } }
   value(await reopenAttachment(mailbox, { ...binding, sample }, bridge))
+  value(await reopenAttachment(mailbox, { ...binding, sealedHeader: data.input.sealedHeader }, bridge))
   sample.bytes[0] ^= 1
   assert.deepEqual(await reopenAttachment(mailbox, { ...binding, sample }, unavailable), bad('attachment-error'))
 })

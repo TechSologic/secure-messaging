@@ -6,8 +6,8 @@ import {
   type OutgoingFile, type PreparedMessage, type Recipient, type ReplyDraft, type Result, type VerifiedCommand
 } from '@techsologic/secure-messaging'
 import {
-  archiveInfo, attachWorker, multipartInfo, openGreeting, sealGreeting,
-  type Directory, type KeyStore, type WorkerBridge
+  archiveInfo, attachWorker, decryptVerifiedPart, multipartInfo, openGreeting, recordWorkerPart, sealGreeting,
+  type ArchiveBinding, type AttachmentParts, type Directory, type KeyStore, type WorkerBridge
 } from '@techsologic/secure-messaging/platform'
 import {
   createReporter, type ReportDestination, type ReportKeys, type ReportKeyStore
@@ -55,6 +55,25 @@ export async function startWorkerUpload(file: OutgoingFile,
   const connected = await attachWorker(file, worker, signal)
   if (!connected.ok) return connected
   return info
+}
+
+// After startWorkerUpload, call once for each signed upload part, before
+// transferring the buffer. Retry storage with the existing ciphertext.
+export async function sendWorkerPart(file: OutgoingFile, index: number, plaintext: Uint8Array,
+                                     send: (bytes: Uint8Array) => Promise<Result<void>>, signal: AbortSignal) {
+  const recorded = await recordWorkerPart(file, index, plaintext, signal)
+  if (!recorded.ok) return recorded
+  return send(plaintext)
+}
+
+// In the trusted worker, use the matching binding, key and hashes received
+// through transferVerified. A video seek needs just the affected full parts.
+export async function readVideoRange(key: CryptoKey, info: ArchiveBinding, parts: AttachmentParts,
+                                     index: number, ciphertext: Uint8Array, start: number, end: number,
+                                     signal: AbortSignal): Promise<Result<Uint8Array>> {
+  const part = await decryptVerifiedPart(key, info, parts, index, ciphertext, signal)
+  if (!part.ok) return part
+  return { ok: true, value: part.value.slice(start, end) }
 }
 
 export async function startInlineUpload(file: OutgoingFile,

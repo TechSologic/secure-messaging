@@ -50,13 +50,25 @@ See the [typed examples](test/examples.ts), [mailbox contracts](src/types.ts) an
 | `ok: false` with `verification-unavailable` | Leave the command pending for verification. |
 | Other failures | Handle the typed reason. No message content is returned. |
 
-A verified signature establishes who signed the header. Application policy determines permissions, freshness, trust and duplicate handling. A transport acknowledgement describes the handoff. The host decides whether to keep an outbox copy and when to mark an item received.
+A verified signature establishes who signed the header. Signed inbox messages also bind the header to the selected recipient key and inbox; signed portable files bind it to the selected key. Application policy determines permissions, freshness, trust and duplicate handling. A transport acknowledgement describes the handoff. The host decides whether to keep an outbox copy and when to mark an item received.
 
 ## Files and workers
 
-An upload callback receives one `OutgoingFile` at a time. Use its index to select the original file. Call `encryptNext` for sequential plaintext parts, including one empty part for an empty file. Retry storage with the ciphertext already returned. Call `multipartInfo` for upload initialization or `archiveInfo` for the worker descriptor. A worker uses `attachWorker` instead of the inline writer.
+An upload callback receives one `OutgoingFile` at a time. Use its index to select the original file. Call `multipartInfo` for upload initialization and `encryptNext` for each sequential plaintext part. UnoLock uses 10 MiB parts. Only the final part may be shorter. An empty file has one empty part. Retry storage with the ciphertext already returned.
 
-An incoming file exposes `decryptPart`. The platform adapter can supply an authorized worker with the decryption key again after a restart. `reopenAttachment` accepts a stored binding with an optional encrypted sample for selecting among several candidate keys. Combined message files use `mail.sealFile` and `mail.openFile`. Whole-file ciphertexts stored separately can be reframed using `combineFile` and `detachFile`.
+For signed uploads, `seal()` checks the sender first. After upload, `deliver()` requests a fresh signing key copy to sign the ordered SHA-256 hashes inside the encrypted header. A failed signature prevents publication. The host must clean up any uploaded parts. Publication retries reuse the original signed bytes.
+
+On a verified message, `decryptPart(index, bytes)` checks the full part against its sender-signed hash before returning any plaintext. A video player can seek directly to any part and slice the requested range after success. For a complete file, read every index from zero through `partCount - 1` and require exactly `size` bytes. Anonymous messages carry no sender claim.
+
+### Trusted workers
+
+- For a signed upload, call `archiveInfo` and `attachWorker`, then await `recordWorkerPart(file, index, plaintext, signal)` for each source part before transferring its buffer. Record each index once. A key handoff alone cannot complete the upload.
+- For signed reads, implement `WorkerBridge.transferVerified`. Pass its confidential part list and binding with the matching key to the trusted worker. Use `decryptVerifiedPart` on each full encrypted part before caching plaintext, playing a range or saving a file. Keep the list out of public archive descriptors.
+- To restart a worker, call `attachWorker` again on the opened file. To reopen a saved attachment, supply the binding and original `sealedHeader` to `reopenAttachment`. For an anonymous attachment, an encrypted part sample also works without the header.
+
+See the [typed worker examples](test/examples.ts). The [key derivation and signed stream format](FORMAT.md) require updated readers and writers. Earlier ciphertexts use different keys.
+
+Combined message files use `mail.sealFile` and `mail.openFile`. A signed portable file verifies its whole-file digest on `read()`. Use `combineFile` and `detachFile` for separately stored whole-file ciphertexts.
 
 ## Build and test
 

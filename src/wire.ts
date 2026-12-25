@@ -1,12 +1,18 @@
-import { check, concat, current, decode, random, text, utf8, validSize } from './internal.js'
+import { check, concat, current, decode, isHash, random, text, utf8, validSize } from './internal.js'
 import { compositeSize, decrypt, encrypt } from './crypto.js'
 import { selectRecipientKey } from './recipient-keys.js'
+import { archivePartSize, checkParts, countParts, isDigest, metadataLimit } from './parts.js'
 import type { Command, FileInfo } from './types.js'
 import type { MailboxOptions } from './platform-types.js'
 
 export interface FileHeader extends FileInfo {
   iv: string
   encryptedLen: number
+  /** Sender-signed SHA-256 of the plaintext in a portable file. */
+  digest?: string
+  /** Signed streams use an ordered digest per plaintext part, including the final short part. */
+  partSize?: number
+  partDigests?: readonly string[]
   managedArchiveAccess?: unknown
 }
 
@@ -16,6 +22,10 @@ export interface Header {
   msgType: 'RECORD' | 'CHECKBOX' | 'SPACE_TRANSFER' | 'C2' | 'SPACE_SHARE'
   sender?: string
   timestamp: number
+  /** Intended inbox; authenticated by the sender signature. */
+  recipientHash?: string
+  /** Intended recipient encryption key; authenticated by the sender signature. */
+  recipientKeyFingerprint?: string
   replyProof?: string
   attachments: FileHeader[]
   signature?: string
@@ -59,14 +69,42 @@ export function checkMetadata(files: readonly FileInfo[]) {
   }
 }
 
+// Estimate the minimum header size before a signed upload starts. Smaller parts
+// can require more digests, so check the exact serialized sizes again at framing.
+export function checkUploadLimits(header: Header) {
+  const files = header.attachments.map(f => ({ ...f, partSize: Math.min(f.size, archivePartSize), partDigests: [] }))
+  let extra = 0
+  for (const f of files) extra += 46 * countParts(f.size, f.partSize) - 1
+  check(utf8(JSON.stringify(files)).length + extra <= metadataLimit, 'limit-exceeded')
+  const projected = { ...header, attachments: files, replyProof: '', senderValidationKey: '', signature: '', kid: 0 }
+  // Unpadded Base64URL lengths of the reply proof, ML-DSA-65 public key and signature.
+  check(utf8(JSON.stringify(projected)).length + extra + 43 + 2603 + 4412 <= headerLimit, 'limit-exceeded')
+}
+
 function checkHeader(header: Header) {
   check(header && validSize(header.timestamp) && header.timestamp <= 8640000000000000)
+  if (header.signature === undefined) {
+    check(header.recipientHash === undefined && header.recipientKeyFingerprint === undefined)
+  } else {
+    check(typeof header.recipientKeyFingerprint === 'string'
+      && /^[A-Za-z0-9_-]{32}$/.test(header.recipientKeyFingerprint)
+      && (header.recipientHash === undefined || isHash(header.recipientHash)))
+  }
   const { msgType, cmd } = header
   if (msgType === 'C2' || msgType === 'SPACE_SHARE') check(typeof cmd === 'string')
   else check(cmd === undefined && (msgType === 'RECORD' || msgType === 'CHECKBOX' || msgType === 'SPACE_TRANSFER'))
   checkText(header.subject, header.message)
   checkMetadata(header.attachments)
-  check(utf8(JSON.stringify(header.attachments)).length <= 48 * 1024, 'limit-exceeded')
+  for (const f of header.attachments) {
+    if (header.signature !== undefined && header.recipientHash !== undefined) {
+      check(f.digest === undefined && f.encryptedLen === f.size)
+      checkParts(f)
+    } else {
+      check(f.partSize === undefined && f.partDigests === undefined)
+      check(header.signature === undefined ? f.digest === undefined : isDigest(f.digest))
+    }
+  }
+  check(utf8(JSON.stringify(header.attachments)).length <= metadataLimit, 'limit-exceeded')
 }
 
 export async function frame(header: Header, key: CryptoKey, composite: Uint8Array, inline?: Uint8Array[]) {
@@ -113,15 +151,20 @@ export async function openFrame(options: MailboxOptions, input: ReturnType<typeo
                                 recipientHash: string | undefined, signal: AbortSignal) {
   const request = { recipientHash, composite: input.composite,
     usage: recipientHash ? 'inbox' as const : 'portable' as const }
-  const { key, owner, verified } = await selectRecipientKey(options, request, signal, async key => {
+  const { key, owner, recipientKeyFingerprint, verified } = await selectRecipientKey(options, request, signal, async key => {
     const bytes = await decrypt(key, input.iv, input.ciphertext).catch(() => undefined)
     if (!bytes) return
     try {
       current(signal)
-      return readHeader(bytes)
+      const value = readHeader(bytes)
+      const payload = !recipientHash ? 'portable' : value.signature === undefined ? 'anonymous' : 'stream'
+      return { value, payload }
     } finally { bytes.fill(0) }
   })
-  check(verified)
+  if (verified.signature !== undefined) {
+    check(verified.recipientHash === recipientHash &&
+      verified.recipientKeyFingerprint === recipientKeyFingerprint)
+  }
   return { key, owner, header: verified }
 }
 

@@ -3,7 +3,7 @@ import { contentDigest } from '@techsologic/data-crypto/proofs'
 import { commitments, isActiveAddress, resolve, validationFingerprint } from './address.js'
 import { Buffer } from 'buffer'
 import { callAdapter, check, current, decode, fail, unwrap, url, utf8, validSize } from './internal.js'
-import type { Directory, KeyStore } from './platform-types.js'
+import type { Directory, KeyStore, LocalKeys } from './platform-types.js'
 import type { CommandDraft } from './types.js'
 import type { Header } from './wire.js'
 
@@ -36,8 +36,8 @@ function proofSeed(secret: Uint8Array) {
   } finally { padded.fill(0) }
 }
 
-export async function sign(header: Header, source: CommandDraft['from'], destination: string,
-                           store: KeyStore, signal: AbortSignal) {
+async function withSigner<T>(source: CommandDraft['from'], store: KeyStore, signal: AbortSignal,
+                             use: (keys: LocalKeys, addressHash: string) => Promise<T>) {
   check(isActiveAddress(source.address), 'invalid-address')
   check(source.kind === 'address' || source.kind === 'identity')
   current(signal)
@@ -48,6 +48,25 @@ export async function sign(header: Header, source: CommandDraft['from'], destina
     check(keys.address === source.address && validSize(keys.keyId), 'key-mismatch')
     const { destination: binding } = await resolve(source.address, keys.publicKey)
     check(await validationFingerprint(keys.validationKey) === binding.validationFingerprint, 'key-mismatch')
+    current(signal)
+    return await use(keys, binding.addressHash)
+  } finally { keys.signingKey.fill(0) }
+}
+
+/** Reject an unavailable or mismatched sender before handing any data to the upload adapter. */
+export function authorizeUpload(source: CommandDraft['from'], store: KeyStore, signal: AbortSignal) {
+  return withSigner(source, store, signal, async keys => {
+    let publicKey
+    try { publicKey = ml_dsa65.getPublicKey(keys.signingKey) }
+    catch { return fail('key-mismatch') }
+    check(publicKey.length === keys.validationKey.length &&
+      publicKey.every((b, i) => b === keys.validationKey[i]), 'key-mismatch')
+  })
+}
+
+export function sign(header: Header, source: CommandDraft['from'], destination: string,
+                     store: KeyStore, signal: AbortSignal) {
+  return withSigner(source, store, signal, async (keys, addressHash) => {
     check(header.sender === source.address, 'key-mismatch')
     if (source.kind === 'address') header.senderValidationKey = url(keys.validationKey)
     header.replyProof = await contentDigest(proofSeed(keys.signingKey) + destination, 'base64url')
@@ -59,8 +78,8 @@ export async function sign(header: Header, source: CommandDraft['from'], destina
       header.signature = url(signature)
       header.kid = keys.keyId
     } finally { bytes.fill(0) }
-    return source.kind === 'address' && keys.replyOnly ? binding.addressHash : undefined
-  } finally { keys.signingKey.fill(0) }
+    return source.kind === 'address' && keys.replyOnly ? addressHash : undefined
+  })
 }
 
 export async function verify(header: Header, directory: Directory, signal: AbortSignal) {

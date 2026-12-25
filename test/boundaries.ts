@@ -3,7 +3,7 @@ import {
   sealAnonymous, type Command, type Incoming, type Mailbox, type OutgoingFile,
   type PreparedMessage, type Recipient, type VerifiedCommand, type VerifiedMessage
 } from '@techsologic/secure-messaging'
-import type { ArchiveBinding } from '@techsologic/secure-messaging/platform'
+import type { ArchiveBinding, SavedAttachment } from '@techsologic/secure-messaging/platform'
 
 declare function store(info: ArchiveBinding): void
 // @ts-expect-error A saved attachment needs its destination hash.
@@ -16,6 +16,11 @@ store({ key: 'key', iv: 'iv', addr: 'hash', v: 1 })
 declare const mail: Mailbox
 declare const to: Recipient, incoming: Incoming, prepared: PreparedMessage
 declare const file: OutgoingFile, command: Command
+declare const binding: ArchiveBinding
+declare function restore(input: SavedAttachment): void
+// @ts-expect-error Public routing data alone cannot authenticate saved content.
+restore(binding)
+restore({ ...binding, sealedHeader: incoming.sealedHeader })
 declare function authorize(item: VerifiedCommand): Promise<boolean>
 const text = { subject: 'Subject', body: 'Text' }
 const signed = { from: 'selected-address', to, ...text }
@@ -36,6 +41,12 @@ sealAnonymous(disguised)
 const commandAsNote = { ...signed, command }
 // @ts-expect-error A normal send cannot smuggle a command through a prebuilt object.
 mail.seal(commandAsNote)
+const redirected = { ...signed, recipientHash: 'different-inbox' }
+// @ts-expect-error The application cannot set the signed recipient audience.
+mail.seal(redirected)
+const swappedKey = { ...signed, recipientKeyFingerprint: 'different-key' }
+// @ts-expect-error The application cannot set the signed encryption-key audience.
+mail.seal(swappedKey)
 // @ts-expect-error A command must choose the signing role.
 mail.sealCommand({ from: signed.from, to, command })
 // @ts-expect-error A reply requires a verified message from this mailbox.

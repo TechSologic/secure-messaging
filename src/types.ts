@@ -35,6 +35,8 @@ interface UserContent extends Text {
   readonly sender?: never
   readonly signature?: never
   readonly command?: never
+  readonly recipientHash?: never
+  readonly recipientKeyFingerprint?: never
 }
 export interface Note extends UserContent {
   readonly kind?: 'message' | 'checklist'
@@ -100,7 +102,7 @@ export interface Delivery<T> {
 }
 export interface OutgoingFile extends FileInfo {
   readonly index: number
-  /** Sequential, starting at zero. Retry by resending the returned bytes. */
+  /** Signed streams use equal parts up to 10 MiB and a possibly shorter last part. Retry the ciphertext. */
   encryptNext(plaintext: Uint8Array, signal?: AbortSignal): Task<Uint8Array>
 }
 export interface Publication {
@@ -119,6 +121,10 @@ export interface Incoming {
 }
 export interface IncomingFile extends Attachment {
   readonly descriptor: string
+  /** Signed stream geometry. The final part can be shorter. */
+  readonly partSize?: number
+  readonly partCount?: number
+  /** Returns only an authenticated full part. Slice a requested range after success. */
   decryptPart(index: number, bytes: Uint8Array, signal?: AbortSignal): Task<Uint8Array>
 }
 interface Readable extends Text {

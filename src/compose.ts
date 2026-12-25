@@ -1,10 +1,11 @@
-import { targetOf, type Target } from './address.js'
+import { encryptionFingerprint, targetOf, type Target } from './address.js'
+import { contentDigest } from '@techsologic/data-crypto/proofs'
 import { grantData } from './attachments.js'
 import { encapsulate, encrypt } from './crypto.js'
-import { prepare } from './delivery.js'
+import { prepare, prepareSignedStream } from './delivery.js'
 import { check, current, decode, random, run, url, validSize } from './internal.js'
 import { resolveMimeType } from './mime.js'
-import { sign } from './signatures.js'
+import { authorizeUpload, sign } from './signatures.js'
 import { checkMetadata, checkText, frame, parseCommand } from './wire.js'
 import type { Header, FileHeader } from './wire.js'
 import type { MailboxOptions } from './platform-types.js'
@@ -15,7 +16,7 @@ import type {
 function validateDraft(draft: Draft | AnonymousDraft | FileDraft, anonymous = false) {
   checkText(draft.subject, draft.body)
   for (const field of ['sender', 'command', 'cmd', 'signature', 'senderValidationKey', 'replyProof', 'kid',
-    'nodeReport', 'sharedSpaceInvite', 'msgType']) check(!(field in draft))
+    'nodeReport', 'sharedSpaceInvite', 'msgType', 'recipientHash', 'recipientKeyFingerprint']) check(!(field in draft))
   if (anonymous) check(!('from' in draft) && (!draft.kind || draft.kind === 'message'))
   if (draft.kind === 'transfer') {
     check(draft.attachments.length === 1 && (draft.password === undefined || typeof draft.password === 'string'))
@@ -47,7 +48,7 @@ export function sealAnonymous(draft: AnonymousDraft, signal?: AbortSignal): Task
   return run(undefined, signal, async active => {
     const target = targetOf(draft.to)
     const header = ordinary(draft)
-    const keys = await encapsulate(target.key, false)
+    const keys = await encapsulate(target.key, false, 'anonymous')
     current(active)
     return prepare(header, target.destination, 'anonymous', keys)
   })
@@ -66,8 +67,17 @@ function commandHeader(draft: CommandDraft): Header {
 
 async function signed(options: MailboxOptions, source: CommandDraft['from'], target: Target,
                       header: Header, signal: AbortSignal) {
-  const reply = await sign(header, source, target.destination.addressHash, options.keys, signal)
-  const keys = await encapsulate(target.key, !!header.attachments.length && options.workerKeyTransport === 'jwk')
+  header.recipientHash = target.destination.addressHash
+  header.recipientKeyFingerprint = await encryptionFingerprint(target.key)
+  const signHeader = (active: AbortSignal) => sign(header, source, target.destination.addressHash, options.keys, active)
+  if (header.attachments.length) {
+    await authorizeUpload(source, options.keys, signal)
+    const keys = await encapsulate(target.key, options.workerKeyTransport === 'jwk')
+    current(signal)
+    return prepareSignedStream(header, target.destination, keys, options.closed, signHeader)
+  }
+  const reply = await signHeader(signal)
+  const keys = await encapsulate(target.key, false)
   current(signal)
   return prepare(header, target.destination, header.cmd ? 'command' : 'message', keys, options.closed, reply)
 }
@@ -89,16 +99,20 @@ export async function portable(options: MailboxOptions, from: string, target: Ta
     check(file.bytes instanceof Uint8Array && validSize(file.size) && file.bytes.length === file.size)
     return file.bytes
   })
-  const { key, composite } = await encapsulate(target.key, false)
+  const { headerKey, attachmentKey, composite } = await encapsulate(target.key, false, 'portable')
+  header.recipientKeyFingerprint = await encryptionFingerprint(target.key)
   const encrypted = []
   for (const [i, file] of files.entries()) {
     current(signal)
     const meta = header.attachments[i]!
     const iv = decode(meta.iv)
-    const bytes = await encrypt(key, iv, file)
+    const [bytes, digest] = await Promise.all([
+      encrypt(attachmentKey, iv, file), contentDigest(file, 'base64url')
+    ])
     meta.encryptedLen = bytes.length
+    meta.digest = digest
     encrypted.push(bytes)
   }
   await sign(header, { kind: 'address', address: from }, target.destination.addressHash, options.keys, signal)
-  return frame(header, key, composite, encrypted)
+  return frame(header, headerKey, composite, encrypted)
 }

@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { bindRecipient, createMailbox, sealAnonymous } from '@techsologic/secure-messaging'
 import { addressHash, isActiveAddress, openGreeting, sealGreeting } from '@techsologic/secure-messaging/platform'
+import { encapsulate } from '../dist/crypto.js'
+import { url } from '../dist/internal.js'
+import { frame, inboxFrame, openFrame } from '../dist/wire.js'
 import { bad, delivered, identity, note, ok, options, pair, publish, raw, b64, value } from './support.mjs'
 
 test('recipient and sender key bindings and address syntax', async () => {
@@ -43,7 +46,8 @@ test('unsigned sends omit trusted identity and reject privileged fields', async 
   assert.equal(opened.kind, 'unsigned')
   assert(!('sender' in opened))
   assert.deepEqual(await inbox.reply(opened, note), bad('route-changed'))
-  for (const name of ['sender', 'from', 'signature', 'cmd', 'command', 'senderValidationKey', 'nodeReport', 'replyProof']) {
+  for (const name of ['sender', 'from', 'signature', 'cmd', 'command', 'senderValidationKey', 'nodeReport',
+    'replyProof', 'recipientHash', 'recipientKeyFingerprint']) {
     assert.deepEqual(await sealAnonymous({ ...draft, [name]: 'x' }), bad('invalid-message'))
   }
 })
@@ -61,6 +65,31 @@ test('identity commands require a verified key, directory misses stay retryable'
   assert.deepEqual(await offline.open(delivered(pub)), bad('verification-unavailable'))
   const embedded = await publish(sender.sealCommand({ from: { ...identity, kind: 'address' }, to: route.to, command }))
   assert.equal(value(await offline.open(delivered(embedded))).kind, 'command')
+})
+
+test('signed messages and commands reject another inbox even when key lookup ignores its selector', async () => {
+  const alice = await identity(), bob = await identity(), carol = await identity()
+  const sender = createMailbox(options(alice, bob))
+  const intended = createMailbox(options(bob, alice))
+  const wrong = createMailbox(options(carol, alice))
+  const permissive = createMailbox(options(carol, alice, { keys: {
+    decryptionKeys: async () => ok([{ privateKey: carol.decryptionKey.slice() }])
+  } }))
+  const signal = new AbortController().signal
+  async function reseal(publication) {
+    const { header } = await openFrame(options(bob, alice), inboxFrame(publication.sealedHeader), bob.hash, signal)
+    const keys = await encapsulate(carol.publicKey, false)
+    return { recipientHash: carol.hash, sealedHeader: url(await frame(header, keys.headerKey, keys.composite)), descriptors: [] }
+  }
+  const message = await publish(sender.seal({ from: alice.address, to: bob.recipient, ...note }))
+  const command = await publish(sender.sealCommand({ from: { kind: 'address', address: alice.address },
+    to: bob.recipient, command: { id: 9, type: 'ACTION', response: false, data: {} } }))
+  for (const publication of [message, command]) {
+    assert.equal(value(await intended.open(delivered(publication))).sender, alice.address)
+    const relayed = await reseal(publication)
+    assert.deepEqual(await wrong.open(relayed), bad('invalid-message'))
+    assert.deepEqual(await permissive.open({ ...relayed, recipientHash: bob.hash }), bad('invalid-message'))
+  }
 })
 
 test('framing limits and authenticated input errors release no plaintext', async () => {

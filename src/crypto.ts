@@ -8,18 +8,26 @@ export function matchesOwner(secret: Uint8Array, publicKey: Uint8Array) {
 
 export const compositeSize = 16 + 1568
 
+export type Payload = 'stream' | 'portable' | 'anonymous'
+
 async function derive(secret: Uint8Array, salt: Uint8Array, usage: 'encrypt' | 'decrypt', exportable: boolean) {
-  let base
+  let base: CryptoKey
   try { base = await crypto.subtle.importKey('raw', secret as BufferSource, 'HKDF', false, ['deriveKey']) }
   finally { secret.fill(0) }
-  return crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: salt as BufferSource,
-    info: utf8('AES-GCM key derivation') }, base, { name: 'AES-GCM', length: 256 }, exportable, [usage])
+  // A worker may receive a serialized stream key. Keep the header and portable keys local.
+  return (purpose: 'header' | Payload) => crypto.subtle.deriveKey({
+    name: 'HKDF', hash: 'SHA-256', salt: salt as BufferSource,
+    info: utf8('unolock/secure-messaging/v1/' + purpose)
+  }, base, { name: 'AES-GCM', length: 256 },
+  exportable && (purpose === 'stream' || purpose === 'anonymous'), [usage])
 }
 
-export async function encapsulate(publicKey: Uint8Array, exportable: boolean) {
+export async function encapsulate(publicKey: Uint8Array, exportable: boolean, payload: Payload = 'stream') {
   const salt = random(16)
   const { sharedSecret, cipherText } = ml_kem1024.encapsulate(publicKey)
-  return { key: await derive(sharedSecret, salt, 'encrypt', exportable), composite: concat(salt, cipherText) }
+  const keyFor = await derive(sharedSecret, salt, 'encrypt', exportable)
+  const [headerKey, attachmentKey] = await Promise.all([keyFor('header'), keyFor(payload)])
+  return { headerKey, attachmentKey, composite: concat(salt, cipherText) }
 }
 export function decapsulate(composite: Uint8Array, privateKey: Uint8Array, exportable: boolean) {
   check(composite.length === compositeSize)

@@ -1,4 +1,5 @@
 import { hashAddress, isActiveAddress, resolve, selector } from './address.js'
+import { contentDigest } from '@techsologic/data-crypto/proofs'
 import { reader } from './attachments.js'
 import { binding, checkDescriptor } from './descriptors.js'
 import { decrypt } from './crypto.js'
@@ -53,7 +54,7 @@ export async function receive(options: MailboxOptions, input: Incoming, routes: 
     const descriptor = descriptors[i]!
     const info = binding(f, composite, recipientHash)
     checkDescriptor(descriptor, info, 'read')
-    attachments.push(reader(f, descriptor, key, info, options.closed))
+    attachments.push(reader(f, descriptor, key, info, options.closed, kind === 'verified'))
   }
   const message = { ...fields(header), content: content(header), attachments: Object.freeze(attachments) }
   if (kind === 'verified' && sender) {
@@ -81,12 +82,21 @@ export async function readFile(options: MailboxOptions, bytes: Uint8Array,
   const fileKind = messageKind(header.msgType)
   const kind = await verify(header, options.directory, signal)
   let offset = 0
-  const attachments = header.attachments.map(({ name, type, size, iv, encryptedLen }) => {
+  const attachments = header.attachments.map(({ name, type, size, iv, encryptedLen, digest }) => {
     check(encryptedLen === size + 16 && offset + encryptedLen <= data.payload.length, 'attachment-error')
     const part = data.payload.subarray(offset, offset + encryptedLen)
     offset += encryptedLen
     return Object.freeze({ name, type, size, read(cancel?: AbortSignal) {
-      return run(options.closed, cancel, () => decrypt(key, decode(iv), part), 'attachment-error')
+      return run(options.closed, cancel, async () => {
+        const plaintext = await decrypt(key, decode(iv), part)
+        try {
+          if (digest !== undefined) check(await contentDigest(plaintext, 'base64url') === digest, 'attachment-error')
+          return plaintext
+        } catch (error) {
+          plaintext.fill(0)
+          throw error
+        }
+      }, 'attachment-error')
     } })
   })
   check(offset === data.payload.length, 'attachment-error')

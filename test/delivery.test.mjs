@@ -4,6 +4,9 @@ import { createMailbox, sealAnonymous } from '@techsologic/secure-messaging'
 import { archiveInfo, attachWorker, combineFile, detachFile, multipartInfo, readGrant, wrapGrant }
   from '@techsologic/secure-messaging/platform'
 import { createReporter, reportDestination } from '@techsologic/secure-messaging/reports'
+import { encapsulate, encrypt } from '../dist/crypto.js'
+import { decode } from '../dist/internal.js'
+import { frame, openFrame, parseFrame } from '../dist/wire.js'
 import { bad, bytes, delivered, descriptor, file, note, ok, options, pair,
   plainFixture, publish, stream, value } from './support.mjs'
 
@@ -103,6 +106,32 @@ test('portable attachment tags and lengths are checked, including nonzero view o
   assert.deepEqual(await changed.attachments[0].read(), bad('attachment-error'))
   packet[0] ^= 1
   assert.deepEqual(await inbox.openFile(packet), bad('invalid-message'))
+})
+
+test('portable files reject recipient replacement of signed attachment bytes', async () => {
+  const { alice, bob, inbox, route, sender } = await pair()
+  const other = await pair()
+  const packet = value(await sender.sealFile({ ...route, ...note,
+    attachments: [{ ...file, bytes: plainFixture }] }))
+  const { header } = await openFrame(options(bob, alice), parseFrame(packet, true), undefined,
+    new AbortController().signal)
+  const replacement = bytes(9, 8, 7, 6, 5)
+  const iv = decode(header.attachments[0].iv)
+  const sameRecipient = await encapsulate(bob.publicKey, false, 'portable')
+  const forged = await frame(header, sameRecipient.headerKey, sameRecipient.composite,
+    [await encrypt(sameRecipient.attachmentKey, iv, replacement)])
+  const opened = value(await inbox.openFile(forged))
+  assert.equal(opened.author.kind, 'verified')
+  assert.deepEqual(await opened.attachments[0].read(), bad('attachment-error'))
+  const differentRecipient = await encapsulate(other.bob.publicKey, false, 'portable')
+  const relayed = await frame(header, differentRecipient.headerKey, differentRecipient.composite,
+    [await encrypt(differentRecipient.attachmentKey, iv, replacement)])
+  assert.deepEqual(await other.inbox.openFile(relayed), bad('invalid-message'))
+  assert.deepEqual(value(await value(await inbox.openFile(packet)).attachments[0].read()), plainFixture)
+  const keyOnly = createMailbox(options(bob, alice, { keys: {
+    decryptionKeys: async () => ok([{ privateKey: bob.decryptionKey.slice() }])
+  } }))
+  assert.deepEqual(value(await value(await keyOnly.openFile(packet)).attachments[0].read()), plainFixture)
 })
 
 test('reports bind both destination keys and yield only a signing fingerprint', async () => {

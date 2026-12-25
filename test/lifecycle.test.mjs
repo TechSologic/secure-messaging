@@ -47,8 +47,8 @@ test('a reader can hand an attachment to a restarted worker without reopening th
   const { input } = await stream(sender.seal({ ...note, ...route, attachments: [file] }), [[plainFixture]])
   const attachment = value(await inbox.open(input)).attachments[0]
   const received = []
-  const worker = { acceptsKeyHandle: true, async transfer(info, usage, key) {
-    received.push({ info, usage, key })
+  const worker = { acceptsKeyHandle: true, transfer: assert.fail, async transferVerified(info, key, parts) {
+    received.push({ info, key, parts })
     if (received.length === 1) return bad('unavailable')
     return ok()
   } }
@@ -57,7 +57,9 @@ test('a reader can hand an attachment to a restarted worker without reopening th
   value(await attachWorker(attachment, worker))
   assert.equal(received.length, 3)
   for (const transfer of received) {
-    assert.equal(transfer.usage, 'decrypt')
+    assert.equal(transfer.parts.size, file.size)
+    assert.equal(transfer.parts.partDigests.length, 1)
+    assert(Object.isFrozen(transfer.parts.partDigests))
     assert.equal(transfer.key.extractable, false)
     assert.deepEqual(transfer.key.usages, ['decrypt'])
     assert.deepEqual(transfer.info, JSON.parse(input.descriptors[0]).arr)
@@ -93,10 +95,10 @@ test('a stored archive and inbox use the same candidate selection and clear all 
   assert.equal(item.body, note.body)
   assert(issued.every(key => key.every(byte => byte === 0)))
   const sample = { index: 0, bytes: ciphertext[0][0] }
-  const binding = { ...JSON.parse(input.descriptors[0]).arr, sample }
+  const binding = { ...JSON.parse(input.descriptors[0]).arr, sealedHeader: input.sealedHeader, sample }
   let calls = 0
   value(await reopenAttachment(mailbox, binding, {
-    acceptsKeyHandle: true, async transfer() { calls++; return ok() }
+    acceptsKeyHandle: true, transfer: assert.fail, async transferVerified() { calls++; return ok() }
   }))
   assert.equal(calls, 1)
   assert.equal(issued.length, 8)

@@ -44,12 +44,23 @@ export interface ArchiveBinding {
   readonly addr: string
   readonly v: 2
 }
-export interface SavedAttachment extends ArchiveBinding {
-  /** Authenticated part for selecting one key when several candidates exist. */
-  readonly sample?: { readonly index: number, readonly bytes: Uint8Array }
+type Sample = { readonly index: number, readonly bytes: Uint8Array }
+/** Supply the original header. An anonymous stream can also reopen with just a ciphertext sample. */
+export type SavedAttachment = ArchiveBinding & (
+  | { readonly sealedHeader: string, readonly sample?: Sample }
+  | { readonly sealedHeader?: never, readonly sample: Sample }
+)
+/** Confidential, taken from a verified header. Pass only to the trusted worker. */
+export interface AttachmentParts {
+  readonly size: number
+  readonly partSize: number
+  readonly partDigests: readonly string[]
 }
 export interface WorkerBridge {
   readonly acceptsKeyHandle: boolean
   /** Transfer through the authorized worker endpoint for the lifetime of the operation. */
   transfer(info: ArchiveBinding, usage: 'encrypt' | 'decrypt', key: CryptoKey | JsonWebKey, signal: AbortSignal): Task<void>
+  /** For signed reads the worker must check every complete part before releasing any range. */
+  transferVerified?(info: ArchiveBinding, key: CryptoKey | JsonWebKey, parts: AttachmentParts,
+                    signal: AbortSignal): Task<void>
 }
