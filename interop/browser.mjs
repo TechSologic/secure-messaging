@@ -9,10 +9,12 @@ const { build } = createRequire(resolve(workspace, 'client/package.json'))('esbu
 
 for (const deployment of ['managed', 'node']) {
   const root = resolve(workspace, deployment === 'node' ? 'unolock-federated-node-public/client' : 'client')
-  test(deployment + ' | Chromium FileReader, portable files, detached attachments and proof bytes', async t => {
+  test(deployment + ' | Chromium Safe and Drop attachments, portable files and proof bytes', async t => {
+    const drop = createRequire(resolve(root, 'eyesonly/package.json'))
     const bundle = await build({
       bundle: true, platform: 'browser', write: false, tsconfig: resolve(root, 'tsconfig.json'),
-      entryPoints: ['interop/page.js'], alias: { 'host-client': root },
+      entryPoints: ['interop/page.js'], alias: { 'host-client': root,
+        'drop-package': drop.resolve('@techsologic/secure-messaging') },
       nodePaths: [resolve(root, 'node_modules')], target: 'es2022'
     })
     const browser = await chromium.launch()
